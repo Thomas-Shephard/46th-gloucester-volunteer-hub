@@ -34,6 +34,10 @@ Google checks the account again after 24 hours. Successful requests extend the s
 
 Edit `links` in display order. Keep private IDs in Worker secrets. Set `GOOGLE_DRIVE_ARCHIVE_ID` to the shared drive ID and `GROUP_INCIDENT_FORM_ID` and `ACTIVITY_NOTIFICATION_FORM_ID` to the final parts of the forms.gle links. Restrict access at the destinations too.
 
+## Scoutworks
+
+Set `SCOUTWORKS_API_KEY` with only `events:read` to list published events.
+
 ## Assets
 
 The files in [public/assets](public/assets/) were downloaded unchanged on 11 December 2026.
