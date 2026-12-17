@@ -334,7 +334,7 @@ async function preparePhoto(file) {
   } catch {
     /* Never silently upload a file that failed privacy processing. */
   }
-  throw Error("Couldn’t clean this photo’s metadata. Export it as a JPEG and try again.");
+  throw Error("Couldn't clean this photo's metadata. Export it as a JPEG and try again.");
 }
 
 async function photoPreview(file) {

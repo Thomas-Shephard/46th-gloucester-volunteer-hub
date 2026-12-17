@@ -471,7 +471,7 @@ test("event filters use London dates and match section names", async () => {
   elements.get("search").value = "scouts";
   context.renderEvents();
   assert.equal(elements.get("events").children.length, 1);
-  assert.match(elements.get("events").children[0].children[1].children[1].textContent, /1\s*–\s*3 Jul/);
+  assert.match(elements.get("events").children[0].children[1].children[1].textContent, /1\s*\u2013\s*3 Jul/);
   elements.get("search").value = "Whole Group";
   context.renderEvents();
   assert.equal(elements.get("events").children.length, 1);

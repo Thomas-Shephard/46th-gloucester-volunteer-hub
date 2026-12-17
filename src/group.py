@@ -18,19 +18,19 @@ LINKS = {
         ("Photo archive", "/api/links/archive", "photos"),
     ],
     "Safety and safeguarding": [
-        ("Incident form – Group", "/api/links/incident", "form"),
+        ("Incident form - Group", "/api/links/incident", "form"),
         (
-            "Incident form – HQ",
+            "Incident form - HQ",
             "https://www.scouts.org.uk/volunteers/staying-safe-and-safeguarding/incidents-and-illness/hq-safety-incident-reporting-form/",
             "form",
         ),
         (
-            "Purple Card – emergencies",
+            "Purple Card - emergencies",
             "https://www.scouts.org.uk/volunteers/staying-safe-and-safeguarding/safe-scouting-cards/safe-scouting-what-to-do-in-an-emergency/",
             "emergency",
         ),
         (
-            "Yellow Card – safeguarding",
+            "Yellow Card - safeguarding",
             "https://www.scouts.org.uk/volunteers/staying-safe-and-safeguarding/safe-scouting-cards/safeguarding-code-of-conduct-for-adults-yellow-card/",
             "shield",
         ),

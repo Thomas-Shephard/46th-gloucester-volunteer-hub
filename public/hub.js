@@ -87,9 +87,9 @@ async function start() {
       $("login-description").textContent = "Sign-in is unavailable. Please try again later.";
     else if (location.search === "?signin=denied") {
       $("login-description").textContent =
-        "We don’t recognise this account. Try another Google account or ask a group admin to add you as a volunteer.";
+        "We don't recognise this account. Try another Google account or ask a group admin to add you as a volunteer.";
     } else if (location.search === "?signin=failed") {
-      $("login-description").textContent = "We couldn’t sign you in. Please try again.";
+      $("login-description").textContent = "We couldn't sign you in. Please try again.";
     }
     $("welcome").textContent = config.user?.given_name ? `Welcome, ${config.user.given_name}` : "Welcome";
   } catch {

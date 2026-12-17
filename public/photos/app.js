@@ -251,7 +251,7 @@ function update() {
     busy ||
     loading ||
     (!!recoveryExpires && Date.now() >= recoveryExpires);
-  $("upload").textContent = uploading ? "Uploading…" : albumTicket ? "Resume upload" : "Upload " + count;
+  $("upload").textContent = uploading ? "Uploading..." : albumTicket ? "Resume upload" : "Upload " + count;
   for (const id of ["sign-out", "clear", "forget"]) $(id).disabled = busy;
   $("clear").textContent = albumTicket ? "Start another upload" : "Clear selection";
   $("dropzone").hidden = !!albumTicket;
@@ -408,7 +408,7 @@ async function loadEvents(linkedId) {
       status.textContent = `Enter a year between ${config.founding_year} and ${year.max}.`;
       return;
     }
-    status.textContent = "Loading events…";
+    status.textContent = "Loading events...";
     const data = await api(`/api/events?year=${year.value}`);
     if (number !== loadNumber) return;
     events = data.events;
@@ -419,7 +419,7 @@ async function loadEvents(linkedId) {
     }
     renderEvents();
     if (linkedId && !selected)
-      status.textContent = "This event isn’t available. Choose another event or ask for a new link.";
+      status.textContent = "This event isn't available. Choose another event or ask for a new link.";
   } catch (error) {
     if (number === loadNumber) status.textContent = error.message;
   } finally {
@@ -722,7 +722,7 @@ function showMatches(locked) {
     return;
   }
   if (!day || locked) return;
-  if (!matchResult) return row("Checking for existing albums…");
+  if (!matchResult) return row("Checking for existing albums...");
   const names = sectionInputs.filter((input) => input.checked).map((input) => input.value);
   for (const match of matchResult.matches) {
     if (
@@ -743,7 +743,7 @@ function showMatches(locked) {
     );
   }
   if (matchResult.unavailable.length)
-    row(`Couldn’t check ${matchResult.unavailable.join(" or ")}. You can still upload.`);
+    row(`Couldn't check ${matchResult.unavailable.join(" or ")}. You can still upload.`);
 }
 function fillAlbum(album) {
   $("album-name").value = album.name;
@@ -820,7 +820,7 @@ async function start() {
     if (albumId !== null) {
       try {
         if (!/^[a-f0-9]{32}$/.test(albumId))
-          throw new Error("This album link isn’t valid. Ask for a new link.");
+          throw new Error("This album link isn't valid. Ask for a new link.");
         fillAlbum(await api("/api/album-links/" + albumId, {}));
         albumMode = "new";
         selected = readAlbum($("year-only").checked);
@@ -845,7 +845,7 @@ async function start() {
     else await loadEvents(validLink ? params.get("event") : null);
     $("workspace").hidden = false;
     if (linked && albumId === null && !validLink)
-      $("events-status").textContent = "This upload link isn’t available. Choose another event.";
+      $("events-status").textContent = "This upload link isn't available. Choose another event.";
     renderSavedBatches();
   } catch (error) {
     $("main").append($("feedback"));
@@ -893,11 +893,11 @@ $("upload").onclick = async () => {
 async function uploadBatch() {
   let access;
   if (albumTicket) {
-    feedback("Checking upload access…");
+    feedback("Checking upload access...");
     const result = await api("/api/uploads/resume", { album: albumTicket });
     access = result.access;
   } else {
-    feedback("Preparing photos…");
+    feedback("Preparing photos...");
     await uploadQueue(files, async (entry) => {
       entry.sha256 ??= await photoHash(entry.file);
     });
@@ -937,7 +937,7 @@ async function uploadBatch() {
   await uploadQueue(files, async (entry, index) => {
     if (entry.done || entry.conflict) return;
     try {
-      entry.detail.textContent = entry.status = "Preparing…";
+      entry.detail.textContent = entry.status = "Preparing...";
       const result = await uploadPhoto(entry, index, access);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.done = true;
@@ -1016,7 +1016,7 @@ async function uploadPhoto(entry, index, access) {
     },
     resuming,
   );
-  entry.detail.textContent = entry.status = "Verifying…";
+  entry.detail.textContent = entry.status = "Verifying...";
   return complete();
 }
 
