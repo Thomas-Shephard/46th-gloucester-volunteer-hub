@@ -49,6 +49,14 @@ Apply `0001_uploads.sql` to a fresh D1 database. The baseline cannot upgrade a p
 
 The UPLOADS binding stores folder IDs, per-album counters, checksum reservations and temporary move locks. A checksum maps to one pre-generated Drive ID, even after the five-minute claim expires. The uploader verifies indexed matches against Drive. Files added outside the uploader are not automatically indexed. A missing or changed indexed file needs reconciliation, not automatic replacement.
 
+With uploads stopped, use a fresh database. The index tool starts a temporary local Worker for the read-only scan. Python writes the SQL file after a successful scan. The tool reads `GOOGLE_DRIVE_UPLOAD_ROOT_ID`, `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` from the process environment. It does not load `.dev.vars`.
+
+1. Apply the migration as above and run `uv run --locked python -m tools.index_drive`. The read-only inventory stops on missing or duplicate checksums.
+2. Check the IDs and count against Drive. Confirm the uploader can see the files with the narrower drive.file scope.
+3. Run `npx wrangler d1 execute UPLOADS --local --file .local/drive-index.sql`. The final statement enables the scanned root. Never commit this file.
+
+For production, copy `wrangler.jsonc` to ignored `wrangler.local.jsonc` and set the actual Worker name, database name and database ID. Use `--config wrangler.local.jsonc` for deployment and remote D1 commands. Use `--remote` in place of `--local` only after checking the target. Never reset counters or run separate writers for one root. Back up D1 alongside Drive.
+
 ## Photo handling
 
 List `album_sections` in display order without Whole Group. Set `founding_year` to the earliest album year. Shared upload links still require sign-in.
@@ -82,6 +90,20 @@ ORDER BY a.recorded_at, a.rowid;
 A blank source album indicates the original upload. Moves add rows. Times reflect verification and may be later than the transfer. Existing imports have no uploader entry. Direct changes in Drive are outside this history. A lost response may need a retry to finish recording the operation.
 
 Pending upload emails are removed from the attempts table on confirmation. Unconfirmed attempts expire after seven days and are cleared when a subsequent batch reserves numbers. Confirmed history has no automatic expiry.
+
+## Before going live
+
+- Configure [Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/) on the Hub hostname before traffic reaches the Worker. Check that repeated requests are blocked at the edge and that volunteers sharing Wi-Fi can still sign in and upload large batches.
+- Where the plan allows, block requests without the session cookie on protected API routes. Keep `/api/config` and `/api/auth/*` public. Cookie presence alone proves nothing, so always verify the session in the Worker.
+- Confirm the service account can see the historical files with the uploader's Drive scope. Build and check the production index while uploads are stopped. Test recovery, permissions, metadata filtering and caption retries on target devices. Configure Worker secrets, the custom domain and `APP_ORIGIN` matching `production_origin` before enabling production uploads.
+
+## Continuous deployment
+
+[GitHub Actions](.github/workflows/build-and-test.yml) runs both test suites and a Worker dry run. Pull requests also need a conventional title. Production deployment is disabled by default.
+
+1. Prepare the Worker, custom domain, D1 schema and archive index. Keep Worker and database names in `wrangler.jsonc` consistent with production. The workflow replaces only the database ID.
+2. Restrict the GitHub `production` environment to the `main` branch. Add the environment secret `CLOUDFLARE_API_TOKEN` and environment variables `CLOUDFLARE_ACCOUNT_ID` and `D1_DATABASE_ID`. Store application credentials in Cloudflare.
+3. Set the repository variable `DEPLOY_ENABLED` to `true` when ready. The next successful push to main deploys the Worker and static files. Set it to `false` to skip future deployments. Database migrations remain manual.
 
 ## Assets
 

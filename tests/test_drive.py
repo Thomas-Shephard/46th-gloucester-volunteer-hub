@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -10,10 +11,11 @@ from unittest.mock import AsyncMock, patch
 from fastapi import Request
 from test_auth import CONFIG, ENV, hub_client, sign_in
 
-from src.hub import auth, catchup, drive
+from src.hub import auth, catchup, drive, google
 from src.hub.config import LOCAL
 from src.hub.group import group
 from src.hub import upload_index as idx
+from tools import index_drive
 
 ROOT = "test-folder"
 
@@ -24,6 +26,61 @@ async def sqlite_query(request, sql, *args):
 
 
 class DriveTests(unittest.TestCase):
+    def test_index_uses_metadata_only_and_rejects_duplicate_checksums(self):
+        file = {"id": "one", "mimeType": "image/jpeg", "sha256Checksum": "a" * 64}
+
+        body = json.dumps({"files": [file, {**file, "id": "two"}]}).encode()
+        with (
+            patch.object(google, "access_token", return_value="test") as token,
+            patch("src.hub.http.request", return_value=index_drive.http.HttpResponse(200, body)) as get,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "duplicate"):
+                asyncio.run(index_drive.list_photos(None, "root"))
+            self.assertTrue(get.await_args_list[0].args[0].startswith(drive.API + "files?"))
+            self.assertEqual(get.await_args_list[0].kwargs["headers"]["Authorization"], "Bearer test")
+            self.assertEqual(
+                token.await_args.args[1], "https://www.googleapis.com/auth/drive.metadata.readonly"
+            )
+
+    def test_shared_drive_scan_pages_without_recursing(self):
+        pages = [
+            {
+                "files": [{"mimeType": "application/vnd.google-apps.folder", "id": "nested"}],
+                "nextPageToken": "next",
+            },
+            {"files": [{"mimeType": "image/jpeg", "id": "file", "sha256Checksum": "b" * 64}]},
+        ]
+        with patch("tools.index_drive.get", side_effect=pages) as get:
+            photos = asyncio.run(index_drive.list_photos(None, ROOT, shared_drive=True))
+        self.assertEqual(photos, {"b" * 64: "file"})
+        params = get.await_args.args[2]
+        self.assertEqual(
+            (params["corpora"], params["driveId"], params["q"], params["pageToken"]),
+            ("drive", ROOT, "trashed=false", "next"),
+        )
+
+    def test_index_seed_round_trip(self):
+        folder = {"id": "nested", "mimeType": "application/vnd.google-apps.folder"}
+        photo = {"id": "photo", "mimeType": "image/jpeg", "sha256Checksum": "a" * 64}
+        pages = [
+            {**folder, "id": ROOT},
+            {"files": [folder], "nextPageToken": "next"},
+            {"files": []},
+            {"files": [photo]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp, patch("tools.index_drive.get", side_effect=pages) as get:
+            output = Path(tmp) / "seed.sql"
+            with patch.object(index_drive, "OUTPUT", output):
+                index_drive.write_seed(ROOT, asyncio.run(index_drive.scan(None, ROOT)))
+            self.assertEqual(get.await_count, 4)
+            self.assertIn("'nested' in parents", get.await_args.args[2]["q"])
+            self.db.execute("DELETE FROM indexed_roots")
+            self.db.executescript(output.read_text())
+            self.assertEqual(
+                self.db.execute("SELECT root,digest,id FROM photos").fetchone()[:], (ROOT, "a" * 64, "photo")
+            )
+            self.assertEqual(self.db.execute("SELECT root FROM indexed_roots").fetchone()[0], ROOT)
+
     def test_renamed_event_reuses_album_without_creating_or_renaming_files(self):
         with (
             patch("src.hub.drive.find_folder", AsyncMock(return_value={"id": "existing"})) as find,
