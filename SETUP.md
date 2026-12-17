@@ -60,6 +60,12 @@ The browser compresses large JPEGs only when it saves at least 15% and uploads d
 - Supported EXIF fields include capture dates, offsets, camera and lens models, exposure settings, orientation and copyright. GPS, serial numbers, camera owner, maker notes, EXIF thumbnails and descriptive XMP are omitted. Unsupported layouts can fail preparation. This browser-side filter cannot enforce compliance for other clients or detect identifying information in the picture or retained text.
 - The original checksum is a browser-supplied duplicate lookup key. The stored checksum is verified against Drive. A partial transfer requires byte-identical regeneration. If browser updates change the JPEG encoder or an older transfer used different bytes, start a new batch.
 
+## Captions
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` to generate descriptions from small previews. Verified uploads with missing descriptions enter `caption_jobs`. The Worker retries one due file per minute. Quota error 3036 pauses processing until midnight UTC.
+
+Wrangler does not run cron automatically. While developing, invoke one tick with `curl.exe http://127.0.0.1:8787/cdn-cgi/local/scheduled`. This can rename a queued file in the configured Drive root. Check deployed CPU usage and successful renames with a non-sensitive test upload before switching to the archive.
+
 ## Photo history for administrators
 
 Restrict D1 access and backups to authorised administrators. The app stores the verified Google email in D1. Only opaque references go into private Drive app properties. For a specific Drive file ID, run this query in D1.

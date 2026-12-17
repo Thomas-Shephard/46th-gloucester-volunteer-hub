@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from . import auth, drive, http
+from . import auth, captions, drive, http
 from .config import binding
 from .group import group
 
@@ -266,7 +266,7 @@ async def config(request: Request, hub: bool = False):
         "name": group.name,
         "links": group.links if session.user and hub else {},
         "uploads_enabled": uploads,
-        "captions_enabled": False,
+        "captions_enabled": uploads and all(captions.settings(request)),
         "user": session.user,
         "requires_reauthentication": session.requires_reauthentication,
         "live_events_enabled": bool(session.user and binding(request, "SCOUTWORKS_API_KEY")),
