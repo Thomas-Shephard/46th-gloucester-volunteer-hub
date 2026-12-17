@@ -29,3 +29,15 @@ Use the service account's `client_email` for `GOOGLE_SERVICE_ACCOUNT_EMAIL` and 
 External volunteers need active direct membership of the configured Google Group. Enable the Admin SDK and give the service account the Groups Reader role.
 
 Google checks the account again after 24 hours. Successful requests extend the session by 90 days at most once an hour. Remove departing external volunteers from the group or suspend internal accounts. Access can persist until the next check. Signing out clears the current browser's cookies.
+
+## Links
+
+Edit `links` in display order. Keep private IDs in Worker secrets. Set `GOOGLE_DRIVE_ARCHIVE_ID` to the shared drive ID and `GROUP_INCIDENT_FORM_ID` and `ACTIVITY_NOTIFICATION_FORM_ID` to the final parts of the forms.gle links. Restrict access at the destinations too.
+
+## Assets
+
+The files in [public/assets](public/assets/) were downloaded unchanged on 11 December 2026.
+
+- [Nunito Sans](https://github.com/google/fonts/tree/main/ofl/nunitosans) is self-hosted under the [SIL Open Font License](public/assets/nunito-sans-LICENSE.txt). The Hub uses Regular (400) for body text and Black (900) for headings, following the [Scouts brand guidelines](https://prod-cms.scouts.org.uk/media/qhalwrrd/scouts-brand-guidelines-june-2023.pdf).
+- The [purple Scouts mark](https://46thgloucesterscoutgroup.org.uk/wp-content/uploads/2021/05/fleur-de-lis-marque-purple-png-1110x1012.png) comes from the 46th Gloucester website.
+- The [Google sign-in button](https://developers.google.com/static/identity/images/signin-assets.zip) uses the 4× light pill PNG at 180 × 40 pixels with its original typography and proportions. See [Google’s branding guidelines](https://developers.google.com/identity/branding-guidelines).

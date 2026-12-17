@@ -7,4 +7,4 @@ See the [setup guide](SETUP.md) to run the Hub locally.
 Contributions are welcome! Read the [contributing guide](CONTRIBUTING.md) to get started.
 
 ## License
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). Third-party assets retain their [own terms](SETUP.md#assets).
