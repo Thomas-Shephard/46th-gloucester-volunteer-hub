@@ -21,7 +21,7 @@ Edit [src/hub/group.py](src/hub/group.py) for your group.
 
 - Set `name` for sign-in, page titles and the first links heading.
 - Set `domain` to your trusted Google Workspace domain and `volunteers_group` to the email address of your volunteer Google Group. Every verified account in the trusted domain qualifies. Changing either setting requires everyone to sign in again.
-- Register `https://volunteers.<domain>/api/auth/callback` in Google OAuth. For a different hostname, update the `production_origin` property in `group.py` too.
+- The `production_origin` defaults to `https://volunteers.<domain>`. If you use another hostname, set its HTTPS origin without a trailing slash. Update the HTTPS hostname in `public/_headers` to match. Register that origin followed by `/api/auth/callback` in Google OAuth.
 
 ## Volunteer access
 
