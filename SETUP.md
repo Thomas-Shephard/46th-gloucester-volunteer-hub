@@ -8,7 +8,7 @@ Register `http://localhost:8787/api/auth/callback` in Google OAuth. Set `APP_ORI
 
 ```powershell
 uv sync --locked
-npm install --no-save --package-lock=false wrangler@4.173.1
+npm ci
 npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```
