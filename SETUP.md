@@ -8,6 +8,7 @@ Register `http://localhost:8787/api/auth/callback` in Google OAuth. Set `APP_ORI
 
 ```powershell
 uv sync --locked
+npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```
 
@@ -32,6 +33,33 @@ Edit `LINKS` in display order. Keep private IDs in Worker secrets. Set `ARCHIVE_
 ## Scoutworks
 
 Set `SCOUTWORKS_API_KEY` with only `events:read` to list published events.
+
+## Drive uploads
+
+For local uploads, set `UPLOAD_ROOT_ID` to a dedicated test folder outside the archive. Localhost rejects the archive ID. In production only the archive ID is accepted. Year folders sit directly under the destination. Leave `UPLOAD_ROOT_ID` unset to keep uploads off.
+
+Never test against the live archive. External membership is checked at batch start, resume and photo moves. File starts and recovery use a 30-minute grant. Already issued Drive transfer URLs remain usable independently.
+
+Apply `0001_uploads.sql` to a fresh D1 database. The baseline cannot upgrade a prototype database that recorded a different migration under that name.
+
+The UPLOADS binding stores folder IDs, per-album counters, checksum reservations and temporary move locks. A checksum maps to one pre-generated Drive ID, even after the five-minute claim expires. The uploader verifies indexed matches against Drive. Files added outside the uploader are not automatically indexed. A missing or changed indexed file needs reconciliation, not automatic replacement.
+
+## Photo history for administrators
+
+Restrict D1 access and backups to authorised administrators. The app stores the verified Google email in D1. Only opaque references go into private Drive app properties. For a specific Drive file ID, run this query in D1.
+
+```sql
+SELECT datetime(a.recorded_at, 'unixepoch') AS verified_utc, a.email,
+       a.from_album, a.album, p.digest AS sha256
+FROM photo_activity a
+JOIN photos p ON p.root = a.root AND p.id = a.file_id
+WHERE a.file_id = 'DRIVE_FILE_ID'
+ORDER BY a.recorded_at, a.rowid;
+```
+
+A blank source album indicates the original upload. Moves add rows. Times reflect verification and may be later than the transfer. Existing imports have no uploader entry. Direct changes in Drive are outside this history. A lost response may need a retry to finish recording the operation.
+
+Pending upload emails are removed from the attempts table on confirmation. Unconfirmed attempts expire after seven days and are cleared when a subsequent batch reserves numbers. Confirmed history has no automatic expiry.
 
 ## Assets
 
