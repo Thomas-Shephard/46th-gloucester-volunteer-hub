@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from test_auth import CONFIG, sign_in
 
-from src import auth, drive
+from src import auth, catchup, drive
 from src import upload_index as idx
 from src.app import app
 
@@ -300,6 +300,94 @@ class DriveTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, status)
             remote.assert_not_awaited()
+
+    def test_verified_upload_queues_once_and_duplicate_never_calls_ai(self):
+        album = auth.seal(
+            dict(sub="leader", root=ROOT, folder="folder", prefix="Camp", count=1, first=7),
+            CONFIG,
+            "album",
+            600,
+        )
+        body = dict(album=album, photo={"name": "a.jpg", "size": 10}, sha256="a" * 64, preview="preview")
+        self.enterContext(patch("src.drive.check_parent", AsyncMock()))
+        self.enterContext(patch("src.captions.settings", return_value=["a" * 32, "secret"]))
+        ai = self.enterContext(patch("src.captions.suggest", side_effect=auth.HTTPException(429, "limit")))
+        with (
+            patch("src.drive.new_id", return_value="file"),
+            patch(
+                "src.drive.call", return_value=({}, "https://www.googleapis.com/upload/drive/v3/files")
+            ) as remote,
+        ):
+            result = self.client.post("/api/uploads/start", json=body).json()
+            self.assertTrue(result["pending_caption"])
+            meta = remote.await_args.args[3]
+
+        def queued():
+            return self.db.execute("SELECT * FROM caption_jobs").fetchall()
+
+        self.assertFalse(queued())
+        file = {
+            **meta,
+            "size": "10",
+            "sha256Checksum": "a" * 64,
+            "thumbnailLink": "https://lh3.googleusercontent.com/abc",
+        }
+        with patch("src.drive.call", return_value=(file, None)):
+            for _ in range(2):
+                self.assertTrue(
+                    self.client.post("/api/uploads/complete", json={"receipt": result["receipt"]}).json()[
+                        "verified"
+                    ]
+                )
+            self.assertEqual(len(queued()), 1)
+            self.assertEqual(queued()[0]["name"], "Camp_007.jpg")
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(queued()[0]["failures"], 0)
+            self.db.execute("DELETE FROM caption_pause")
+            self.assertTrue(self.client.post("/api/uploads/start", json=body).json()["duplicate"])
+            ai.assert_awaited_once()
+        ai.side_effect = None
+        ai.return_value = "building stick shelters"
+        with (
+            patch("src.catchup.thumbnail", return_value=b"jpeg"),
+            patch(
+                "src.drive.call",
+                side_effect=[
+                    (file, None),
+                    (file, None),
+                    ({"id": "file", "name": "Camp_007_building-stick-shelters.jpg"}, None),
+                ],
+            ) as remote,
+        ):
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(
+                remote.await_args.args[2:], ("PATCH", {"name": "Camp_007_building-stick-shelters.jpg"})
+            )
+            self.assertFalse(queued())
+            self.assertEqual(self.db.execute("SELECT count(*) FROM photo_activity").fetchone()[0], 1)
+
+    def test_catchup_skips_changed_photos_and_retries_missing_thumbnail(self):
+        self.db.execute(
+            "INSERT INTO caption_jobs(root,file_id,digest,name) VALUES (?,?,?,?)",
+            (ROOT, "file", "abc", "Camp_001.jpg"),
+        )
+        file = {"id": "file", "name": "Camp_001.jpg", "sha256Checksum": "abc", "parents": [ROOT]}
+        with (
+            patch("src.captions.settings", return_value=["a", "t"]),
+            patch("src.drive.call", return_value=(file, None)) as remote,
+            patch("src.catchup.thumbnail", side_effect=auth.HTTPException(502, "waiting")) as thumb,
+        ):
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(
+                self.db.execute("SELECT failures,due>unixepoch() FROM caption_jobs").fetchone()[:], (1, 1)
+            )
+            asyncio.run(catchup.run_one(self.request))
+            self.db.execute("UPDATE caption_jobs SET due=0")
+            file["name"] = "Changed by admin.jpg"
+            asyncio.run(catchup.run_one(self.request))
+            thumb.assert_awaited_once()
+            self.assertEqual(remote.await_count, 2)
+            self.assertFalse(self.db.execute("SELECT * FROM caption_jobs").fetchall())
 
     def test_completion_requires_matching_size_hash_and_parent(self):
         self.db.execute("INSERT INTO photos(root,digest,id) VALUES (?,?,?)", (ROOT, "a" * 64, "file"))

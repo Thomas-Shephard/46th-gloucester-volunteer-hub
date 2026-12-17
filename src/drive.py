@@ -11,10 +11,11 @@ from urllib.parse import urlencode, urlsplit
 from fastapi import HTTPException
 
 if __package__:
-    from . import auth
+    from . import auth, captions
     from . import upload_index as idx
 else:
     import auth
+    import captions
     import upload_index as idx
 
 API = "https://www.googleapis.com/drive/v3/"
@@ -452,10 +453,14 @@ async def start_file(request, body):
     if existing:
         return {"verified": True, "duplicate": True, "folder_url": FOLDER_URL + album_data["folder"]}
     caption = body.caption
+    automatic = caption is None and all(captions.settings(request))
+    if automatic and body.preview:
+        caption = await captions.describe(request, root_id, body.preview)
+    pending = automatic and not caption
     name = upload_name(album_data, photo.name, body.index, caption or "")
     mime = MIMES[os.path.splitext(photo.name)[1].lower()]
     token = await idx.begin_upload(
-        request, root_id, file_id, album_data["folder"], RECOVERY_SECONDS, ""
+        request, root_id, file_id, album_data["folder"], RECOVERY_SECONDS, name if pending else ""
     )
     _, location = await call(
         request,
@@ -505,7 +510,7 @@ async def start_file(request, body):
             "session": session,
         },
     )
-    return {**session, "recovery": envelope, "pending_caption": False}
+    return {**session, "recovery": envelope, "pending_caption": pending}
 
 
 def matches_receipt(file, data):

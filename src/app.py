@@ -14,9 +14,10 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 if __package__:
-    from . import auth, drive, group
+    from . import auth, captions, drive, group
 else:
     import auth
+    import captions
     import drive
     import group
 
@@ -299,7 +300,7 @@ async def config(request: Request, hub: bool = False):
         "links": group.LINKS if user and hub else {},
         "uploads_enabled": uploads,
         "login_enabled": bool(settings),
-        "captions_enabled": False,
+        "captions_enabled": uploads and all(captions.settings(request)),
         "user": user,
         "recheck": getattr(request.state, "recheck", False),
         "live_events_enabled": bool(user and auth.binding(request, "SCOUTWORKS_API_KEY")),
