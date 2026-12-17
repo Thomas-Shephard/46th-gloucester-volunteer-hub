@@ -29,6 +29,10 @@ Google checks the account again after 24 hours. The session has a 90-day idle ti
 
 Edit `LINKS` in display order. Keep private IDs in Worker secrets. Set `ARCHIVE_DRIVE_ID` to the shared drive ID and `GROUP_INCIDENT_ID` and `ACTIVITY_FORM_ID` to the final parts of the forms.gle links. Restrict access at the destinations too.
 
+## Scoutworks
+
+Set `SCOUTWORKS_API_KEY` with only `events:read` to list published events.
+
 ## Assets
 
 The files in [public/assets](public/assets/) were downloaded unchanged on 11 December 2026.

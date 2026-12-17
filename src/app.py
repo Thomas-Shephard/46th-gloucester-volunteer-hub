@@ -1,7 +1,13 @@
+import hashlib
 import re
+import time
+from datetime import datetime
+from typing import Annotated
+from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field, field_validator
 
 if __package__:
     from . import auth, group
@@ -11,6 +17,104 @@ else:
 
 app = FastAPI(openapi_url=None)
 app.include_router(auth.router)
+LONDON = ZoneInfo("Europe/London")
+EventYear = Annotated[int, Query(ge=group.FOUNDING_YEAR, le=2100)]
+
+
+class Section(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+
+
+class Event(BaseModel):
+    id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=500)
+    startsAt: datetime
+    endsAt: datetime | None = None
+    sections: list[Section]
+
+    @field_validator("startsAt", "endsAt")
+    @classmethod
+    def timezone_required(cls, value):
+        if value is not None and value.tzinfo is None:
+            raise ValueError("An event timestamp must include its timezone")
+        return value
+
+
+async def fetch_events(url, request, key):
+    headers = {"Authorization": f"Bearer {key}"}
+    if "env" in request.scope:
+        from js import AbortSignal, fetch
+        from pyodide.ffi import to_js
+
+        response = await fetch(url, headers=to_js(headers), signal=AbortSignal.timeout(15000))
+        status = response.status
+        body = await response.text()
+        import json
+
+        data = json.loads(body) if status == 200 else None
+    else:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url, headers=headers)
+            status = response.status_code
+            data = response.json() if status == 200 else None
+    if status == 429:
+        raise HTTPException(503, "Scoutworks is busy. Try again in a minute.", headers={"Retry-After": "60"})
+    if status in (401, 403):
+        raise HTTPException(
+            503, "Scoutworks access needs attention. Check the API key and its events:read permission."
+        )
+    if status != 200:
+        raise HTTPException(502, "Scoutworks is unavailable. Please try again later.")
+    return data
+
+
+_events_cache = {}
+
+
+async def events_for(year, request):
+    key = auth.binding(request, "SCOUTWORKS_API_KEY")
+    if not key:
+        raise HTTPException(503, "Scoutworks events are unavailable. Contact a group admin.")
+    cache_key = (year, hashlib.sha256(key.encode()).digest())
+    cached = _events_cache.get(cache_key)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    from urllib.parse import urlencode
+
+    params = {
+        "limit": 200,
+        "status": "published",
+        "from": datetime(year, 1, 1, tzinfo=LONDON).isoformat(),
+        "to": datetime(year + 1, 1, 1, tzinfo=LONDON).isoformat(),
+    }
+    events, cursors = {}, set()
+    try:
+        # Bound upstream calls even if Scoutworks keeps issuing new cursors.
+        for _ in range(20):
+            data = await fetch_events(
+                f"https://api.scoutworks.app/api/v1/events?{urlencode(params)}", request, key
+            )
+            for raw in data["data"]:
+                event = Event.model_validate(raw)
+                events[event.id] = event
+            cursor = data["nextCursor"]
+            if cursor is None:
+                result = sorted(events.values(), key=lambda e: e.startsAt, reverse=True)
+                if len(_events_cache) >= 4:
+                    _events_cache.clear()
+                _events_cache[cache_key] = (time.monotonic() + 300, result)
+                return result
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                break
+            cursors.add(cursor)
+            params["cursor"] = cursor
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "Could not read Scoutworks events. Please try again later.") from exc
+    raise HTTPException(502, "Scoutworks returned an incomplete event list. Please try again later.")
 
 
 @app.middleware("http")
@@ -65,4 +169,11 @@ async def config(request: Request, hub: bool = False):
         "login_enabled": bool(settings),
         "user": user,
         "recheck": getattr(request.state, "recheck", False),
+        "live_events_enabled": bool(user and auth.binding(request, "SCOUTWORKS_API_KEY")),
     }
+
+
+@app.get("/api/events")
+async def events(request: Request, year: EventYear):
+    items = await events_for(year, request)
+    return {"events": items}

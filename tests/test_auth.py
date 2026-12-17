@@ -42,6 +42,7 @@ class AuthTests(unittest.TestCase):
         cls.jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(cls.key.public_key())) | {"kid": "test-key"}
 
     def setUp(self):
+        self.enterContext(patch("src.app.events_for", return_value=[]))
         self.env = patch.dict("os.environ", CONFIG)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -83,14 +84,14 @@ class AuthTests(unittest.TestCase):
             )
 
     def test_sign_in_gate_session_csrf_and_logout(self):
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
         self.assertTrue(self.client.get("/api/config").json()["login_enabled"])
         query = self.start()
         response = self.finish(query, self.token(query))
         self.assertEqual(response.status_code, 303)
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         self.assertEqual(self.client.get("/api/config").json()["user"]["sub"], "user-1")
-        self.assertEqual(self.client.get("/api/private").status_code, 404)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         self.assertEqual(
             self.client.post(
                 "/api/uploads/batch", headers={"Origin": "https://attacker.example"}
@@ -104,7 +105,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/auth/logout", headers={"Origin": auth.LOCAL}).status_code, 200
         )
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_group_access_and_links_follow_configuration(self):
         endpoint = "/api/config?hub=true"
@@ -147,7 +148,7 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(result.status_code, 303)
             self.assertEqual(result.headers["location"], target)
             self.assertNotIn("photo_flow", self.client.cookies)
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_invalid_identity_claims_and_signature(self):
         for changes in [
@@ -196,7 +197,7 @@ class AuthTests(unittest.TestCase):
         for outcome in ["ok", "wrong", "signed_out", "expired", "suspended"]:
             with self.subTest(outcome=outcome):
                 sign_in(self.client, "user-1", age=86401)
-                self.assertEqual(self.client.get("/api/private").status_code, 401)
+                self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
                 self.assertTrue(self.client.get("/api/config").json()["recheck"])
                 response = self.client.get("/api/auth/login?renew=true", follow_redirects=False)
                 params = parse_qs(urlsplit(response.headers["location"]).query)
@@ -218,7 +219,7 @@ class AuthTests(unittest.TestCase):
                     )
                 self.assertEqual(result.headers["location"], "/")
                 self.assertEqual(
-                    self.client.get("/api/private").status_code, 404 if outcome == "ok" else 401
+                    self.client.get("/api/events?year=2026").status_code, 200 if outcome == "ok" else 401
                 )
                 self.assertFalse(self.client.get("/api/config").json()["recheck"])
 
@@ -229,9 +230,9 @@ class AuthTests(unittest.TestCase):
             exchange.assert_not_awaited()
         for value in [auth.seal({"hd": auth.DOMAIN}, CONFIG, "session", -1), "tampered"]:
             self.client.cookies.set("photo_session", value)
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
         with patch.dict("os.environ", {"SESSION_SECRET": ""}):
-            self.assertEqual(self.client.get("/api/private").status_code, 503)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 503)
 
     def test_google_clock_skew_is_bounded(self):
         for changes, expected in [
@@ -286,16 +287,16 @@ class AuthTests(unittest.TestCase):
             f"https://admin.googleapis.com/admin/directory/v1/groups/{auth.VOLUNTEERS}/members/user-1",
         )
         self.assertEqual(google.await_args.kwargs["bearer"], "directory-token")
-        self.assertEqual(self.client.get("/api/private").status_code, 404)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         with patch("src.auth.CHECK_INTERVAL", 0):
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
             login = self.client.get("/api/auth/login?renew=true", follow_redirects=False)
             query = parse_qs(urlsplit(login.headers["location"]).query)
             with patch("src.auth.volunteer_member", AsyncMock(return_value=False)) as lookup:
                 result = self.finish(query, self.token(query, external))
             lookup.assert_awaited_once()
             self.assertEqual(result.headers["location"], "/?signin=denied")
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_external_denial_and_directory_failure(self):
         member = {"type": "USER", "id": "user-1", "status": "ACTIVE"}
@@ -320,4 +321,4 @@ class AuthTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.headers["location"], "/?signin=denied")
                 self.assertIsNone(self.client.get("/api/config").json()["user"])
-                self.assertEqual(self.client.get("/api/private").status_code, 401)
+                self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
