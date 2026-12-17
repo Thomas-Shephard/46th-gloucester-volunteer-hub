@@ -17,6 +17,7 @@ uv run pywrangler dev
 ## Tests
 
 ```sh
+uv run --locked playwright install --only-shell chromium
 uv run --locked python -m unittest discover -s tests
 uv run --locked pywrangler sync
 node --test tests/*.integration.cjs
@@ -35,6 +36,12 @@ Set `name`, `domain` and `volunteers_group` in [group.py](src/hub/group.py).
 | `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | `private_key` |
 
 Sessions renew for 90 days. Google access is rechecked daily, so removal can take 24 hours. Changing the domain or group ends existing sessions.
+
+## Links
+
+Edit [group.py](src/hub/group.py) to add or reorder links.
+
+See [.env.example](.env.example) for the optional links. For the photo archive, use the shared drive ID.
 
 ## Production
 

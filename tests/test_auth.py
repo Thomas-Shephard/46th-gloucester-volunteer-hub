@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import jwt
 from fastapi import Depends, HTTPException
+from fastapi.routing import iter_route_contexts
 from helpers import CONFIG, ENV, JWK, create_id_token, hub_client, sign_in
 
 from src.hub import auth, google
@@ -208,6 +209,45 @@ class AuthTests(unittest.TestCase):
             response = self.complete_login(self.start_login(), hd="other.org")
         self.assertEqual(response.headers["location"], "/?signin=failed")
         self.assertEqual(self.client.get(PROTECTED_URL).status_code, 401)
+
+    def test_changing_domain_or_volunteer_group_invalidates_sessions(self):
+        sign_in(self.client)
+        with patch.object(group, "domain", "new." + group.domain):
+            self.assertIsNone(self.client.get("/api/config").json()["user"])
+        with patch.object(group, "volunteers_group", "new-" + group.volunteers_group):
+            self.assertIsNone(self.client.get("/api/config").json()["user"])
+
+    def test_only_the_configured_domain_bypasses_membership_checks(self):
+        previous = group.domain
+        with (
+            patch.object(group, "domain", "new." + previous),
+            patch.object(google, "volunteer_member", return_value=False) as member,
+        ):
+            denied = self.complete_login(self.start_login(), hd=previous, email="leader@" + previous)
+            self.assertEqual(denied.headers["location"], "/?signin=denied")
+            member.assert_awaited_once_with(ANY, "user-1")
+
+            member.reset_mock()
+            self.complete_login(self.start_login())
+            self.assertIsNotNone(self.client.get("/api/config").json()["user"])
+            member.assert_not_awaited()
+
+    def test_only_explicitly_public_routes_skip_authentication(self):
+        public_routes = {
+            (method, route.path)
+            for route in iter_route_contexts(app.routes)
+            if not any(dep.dependency is auth.require_user for dep in route.dependencies)
+            for method in route.methods or ()
+        }
+        self.assertSetEqual(
+            public_routes,
+            {
+                ("GET", "/api/config"),
+                ("GET", "/api/auth/login"),
+                ("GET", "/api/auth/callback"),
+                ("POST", "/api/auth/logout"),
+            },
+        )
 
     def test_protected_routes_require_login(self):
         self.assertEqual(self.client.get(PROTECTED_URL).status_code, 401)

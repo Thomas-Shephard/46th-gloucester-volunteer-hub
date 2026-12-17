@@ -8,3 +8,4 @@ Contributions are welcome! Read the [contributing guide](CONTRIBUTING.md) to get
 
 ## License
 This project is licensed under the [MIT License](LICENSE).
+Third-party assets retain their respective licences.
