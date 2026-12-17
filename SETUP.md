@@ -88,7 +88,9 @@ Pending upload emails are removed from the attempts table on confirmation. Uncon
 
 ## Before going live
 
-Confirm the service account can see the historical files with the uploader's Drive scope. Build and check the production index while uploads are stopped. Test recovery, permissions, metadata filtering and caption retries on target devices. Configure Worker secrets, the custom domain and `APP_ORIGIN` matching `PRODUCTION` before enabling production uploads.
+- Configure [Cloudflare rate limiting](https://developers.cloudflare.com/waf/rate-limiting-rules/) on the Hub hostname before traffic reaches the Worker. Check that repeated requests are blocked at the edge and that volunteers sharing Wi-Fi can still sign in and upload large batches.
+- Where the plan allows, block requests without the session cookie on protected API routes. Keep `/api/config` and `/api/auth/*` public. Cookie presence alone proves nothing, so always verify the session in the Worker.
+- Confirm the service account can see the historical files with the uploader's Drive scope. Build and check the production index while uploads are stopped. Test recovery, permissions, metadata filtering and caption retries on target devices. Configure Worker secrets, the custom domain and `APP_ORIGIN` matching `PRODUCTION` before enabling production uploads.
 
 ## Continuous deployment
 
