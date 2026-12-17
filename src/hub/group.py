@@ -35,6 +35,7 @@ group = Group(
     links={
         NAME: [
             ("Scoutworks", "https://my.scoutworks.app/", "scoutworks"),
+            ("Upload photos", "/photos/", "upload"),
             ("Photo archive", "/api/links/archive", "photos"),
         ],
         "Safety and safeguarding": [

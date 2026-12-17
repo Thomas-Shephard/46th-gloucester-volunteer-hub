@@ -49,6 +49,17 @@ Apply `0001_uploads.sql` to a fresh D1 database. The baseline cannot upgrade a p
 
 The UPLOADS binding stores folder IDs, per-album counters, checksum reservations and temporary move locks. A checksum maps to one pre-generated Drive ID, even after the five-minute claim expires. The uploader verifies indexed matches against Drive. Files added outside the uploader are not automatically indexed. A missing or changed indexed file needs reconciliation, not automatic replacement.
 
+## Photo handling
+
+List `album_sections` in display order without Whole Group. Set `founding_year` to the earliest album year. Shared upload links still require sign-in.
+
+The uploader accepts up to 500 photos of 50 MiB each. Two transfers can run at once. To resume in the same browser, sign back in with the original account and reselect the originals within seven days. Recovery stores file details and encrypted references locally. It does not persist photo bytes. Treat Drive upload URLs as secrets.
+
+The browser compresses large JPEGs only when it saves at least 15% and uploads directly to Drive. Moving a duplicate changes its location for everyone.
+
+- Supported EXIF fields include capture dates, offsets, camera and lens models, exposure settings, orientation and copyright. GPS, serial numbers, camera owner, maker notes, EXIF thumbnails and descriptive XMP are omitted. Unsupported layouts can fail preparation. This browser-side filter cannot enforce compliance for other clients or detect identifying information in the picture or retained text.
+- The original checksum is a browser-supplied duplicate lookup key. The stored checksum is verified against Drive. A partial transfer requires byte-identical regeneration. If browser updates change the JPEG encoder or an older transfer used different bytes, start a new batch.
+
 ## Photo history for administrators
 
 Restrict D1 access and backups to authorised administrators. The app stores the verified Google email in D1. Only opaque references go into private Drive app properties. For a specific Drive file ID, run this query in D1.
