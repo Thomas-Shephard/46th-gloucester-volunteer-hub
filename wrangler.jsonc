@@ -4,6 +4,13 @@
   "compatibility_date": "2026-10-11",
   "compatibility_flags": ["python_workers"],
   "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "UPLOADS",
+      "database_name": "scout-photo-index",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
