@@ -1,6 +1,6 @@
 from workers import asgi
 
-from app import app
+from hub.app import app
 
 
 class Default(asgi.entrypoint(app)):

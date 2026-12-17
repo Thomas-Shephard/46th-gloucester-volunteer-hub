@@ -30,6 +30,7 @@ jobs:
       - run: uv run --locked python -m unittest discover -s tests
       - run: npm install --no-save --package-lock=false "wrangler@$WRANGLER_VERSION"
       - run: uv run --locked pywrangler deploy --dry-run
+      - run: node --test tests/*.integration.cjs
 
   deploy:
     name: Deploy to Cloudflare
