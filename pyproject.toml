@@ -1,0 +1,19 @@
+[project]
+name = "scout-volunteer-hub"
+version = "0.1.0"
+description = "Scout group volunteer hub"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "pyjwt>=2.15.1",
+    "tzdata",
+]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "workers-py",
+    "workers-runtime-sdk",
+    "uv>=0.12.3",
+    "cryptography>=50.0.2",
+]
