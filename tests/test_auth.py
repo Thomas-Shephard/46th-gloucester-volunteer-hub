@@ -83,6 +83,31 @@ class AuthTests(unittest.TestCase):
                 follow_redirects=False,
             )
 
+    def test_direct_upload_link_returns_to_uploader(self):
+        result = self.client.get("/api/auth/login?photos=true", follow_redirects=False)
+        query = parse_qs(urlsplit(result.headers["location"]).query)
+        self.assertEqual(self.finish(query, self.token(query)).headers["location"], "/photos/")
+
+    def test_shared_album_survives_google_sign_in(self):
+        album = "a" * 32
+        result = self.client.get(
+            "/api/auth/login", params={"photos": "true", "album": album}, follow_redirects=False
+        )
+        query = parse_qs(urlsplit(result.headers["location"]).query)
+        self.assertNotIn("album", query)
+        self.assertEqual(self.finish(query, self.token(query)).headers["location"], "/photos/?album=" + album)
+
+    def test_shared_event_survives_google_sign_in_without_arbitrary_redirect(self):
+        result = self.client.get(
+            "/api/auth/login",
+            params={"photos": "true", "year": "2024", "event": "abc&next=//example.org"},
+            follow_redirects=False,
+        )
+        query = parse_qs(urlsplit(result.headers["location"]).query)
+        self.assertNotIn("event", query)
+        redirect = self.finish(query, self.token(query)).headers["location"]
+        self.assertEqual(redirect, "/photos/?event=abc%26next%3D%2F%2Fexample.org&year=2024")
+
     def test_sign_in_gate_session_csrf_and_logout(self):
         self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
         self.assertTrue(self.client.get("/api/config").json()["login_enabled"])
@@ -199,7 +224,7 @@ class AuthTests(unittest.TestCase):
                 sign_in(self.client, "user-1", age=86401)
                 self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
                 self.assertTrue(self.client.get("/api/config").json()["recheck"])
-                response = self.client.get("/api/auth/login?renew=true", follow_redirects=False)
+                response = self.client.get("/api/auth/login?renew=true&photos=true", follow_redirects=False)
                 params = parse_qs(urlsplit(response.headers["location"]).query)
                 self.assertEqual(params["prompt"], ["none"])
                 self.assertEqual(params["login_hint"], ["user-1"])
@@ -217,7 +242,7 @@ class AuthTests(unittest.TestCase):
                     result = self.finish(
                         params, self.token(params, {"sub": "other"} if outcome == "wrong" else {})
                     )
-                self.assertEqual(result.headers["location"], "/")
+                self.assertEqual(result.headers["location"], "/photos/" if outcome == "ok" else "/")
                 self.assertEqual(
                     self.client.get("/api/events?year=2026").status_code, 200 if outcome == "ok" else 401
                 )

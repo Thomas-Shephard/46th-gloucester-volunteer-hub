@@ -14,6 +14,7 @@ ALBUM_SECTIONS = ("Squirrels", "Beavers", "Cubs", "Scouts", "Explorers", "Networ
 LINKS = {
     SHORT_NAME: [
         ("Scoutworks", "https://my.scoutworks.app/", "scoutworks"),
+        ("Upload photos", "/photos/", "upload"),
         ("Photo archive", "/api/links/archive", "photos"),
     ],
     "Safety and safeguarding": [

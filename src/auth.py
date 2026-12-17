@@ -278,7 +278,7 @@ async def verify_id_token(token, nonce, config, request):
 
 
 @router.get("/login")
-async def login(request: Request, renew: bool = False):
+async def login(request: Request, renew: bool = False, photos: bool = False):
     config = settings(request)
     if not config:
         raise HTTPException(503, "Google sign-in has not been configured.")
@@ -293,7 +293,15 @@ async def login(request: Request, renew: bool = False):
         "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()),
         "code_challenge_method": "S256",
     }
-    flow = {"state": state, "nonce": nonce, "verifier": verifier}
+    flow = {"state": state, "nonce": nonce, "verifier": verifier, "photos": photos}
+    event = request.query_params.get("event", "")
+    year = request.query_params.get("year", "")
+    album = request.query_params.get("album", "")
+    if photos and len(album) == 32 and all(c in "0123456789abcdef" for c in album):
+        flow["album"] = album
+    elif photos and 0 < len(event) <= 100 and len(year) == 4 and year.isdecimal():
+        flow["event"] = event
+        flow["year"] = year
     if renew:
         previous = session_for(request, config)
         if not previous:
@@ -362,7 +370,12 @@ async def callback(request: Request):
             "volunteer",
             SESSION_AGE,
         )
-        response = RedirectResponse("/", status_code=303)
+        target = "/photos/" if flow.get("photos") else "/"
+        if "album" in flow:
+            target += "?album=" + flow["album"]
+        elif "event" in flow:
+            target += "?" + urlencode({"event": flow["event"], "year": flow["year"]})
+        response = RedirectResponse(target, status_code=303)
         set_cookie(response, config, "session", value, SESSION_AGE)
     except HTTPException as exc:
         if flow and "sub" in flow and hmac.compare_digest(flow["state"], state):
