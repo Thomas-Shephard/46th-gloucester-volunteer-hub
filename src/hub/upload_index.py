@@ -32,6 +32,8 @@ async def reserve_numbers(request, root, folder, first, count):
         count,
         count,
     )
+    if row is None:
+        raise HTTPException(503, "Could not reserve photo numbers. Please try again.")
     return row["next_number"] - count
 
 

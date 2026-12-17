@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Request
 from fastapi.testclient import TestClient
+from jwt.algorithms import RSAAlgorithm
 
 from src.hub import auth, google, http
 from src.hub.app import app
@@ -54,7 +55,7 @@ class AuthTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        cls.jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(cls.key.public_key())) | {"kid": "test-key"}
+        cls.jwk = json.loads(RSAAlgorithm.to_jwk(cls.key.public_key())) | {"kid": "test-key"}
 
     def setUp(self):
         self.enterContext(patch("src.hub.app.events_for", return_value=[]))
@@ -517,10 +518,10 @@ class AuthTests(unittest.TestCase):
             )
         self.assertEqual(result.headers["location"], "/")
         self.assertEqual(
-            google.await_args.args[0],
+            google.await_args_list[-1].args[0],
             f"https://admin.googleapis.com/admin/directory/v1/groups/{group.volunteers_group}/members/user-1",
         )
-        self.assertEqual(google.await_args.kwargs["bearer"], "directory-token")
+        self.assertEqual(google.await_args_list[-1].kwargs["bearer"], "directory-token")
         self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         with patch("src.hub.auth.CHECK_INTERVAL", 0):
             self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
