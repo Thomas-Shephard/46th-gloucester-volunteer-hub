@@ -126,6 +126,12 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn("set-cookie", config.headers)
         self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         self.assertEqual(
+            self.client.post(
+                "/api/uploads/batch", headers={"Origin": "https://attacker.example"}
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
             self.client.post("/api/auth/logout", headers={"Origin": "https://attacker.example"}).status_code,
             403,
         )
@@ -255,6 +261,14 @@ class AuthTests(unittest.TestCase):
             algorithm="HS256",
         )
         self.assertIsNone(auth.verify_token(token, CONFIG, "session"))
+
+    def test_protected_writes_require_origin_before_renewal(self):
+        sign_in(self.client, lifetime=auth.SESSION_AGE - auth.RENEWAL_INTERVAL)
+        for path in ("/api/album-links", "/api/uploads/start"):
+            response = self.client.post(path, json={})
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn("set-cookie", response.headers)
+            self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_unknown_routes_do_not_require_sign_in(self):
         self.assertEqual(self.client.get("/api/missing").status_code, 404)
