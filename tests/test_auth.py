@@ -121,6 +121,16 @@ class AuthTests(unittest.TestCase):
         redirect = self.finish(query, self.token(query)).headers["location"]
         self.assertEqual(redirect, "/photos/?event=abc%26next%3D%2F%2Fexample.org&year=2024")
 
+    def test_api_headers_on_signed_out_requests(self):
+        for origin in (LOCAL, "https://preview.example.org", group.production_origin):
+            with self.subTest(origin=origin):
+                response = self.client.get(origin + "/api/events?year=2026")
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual("strict-transport-security" in response.headers, origin == group.production_origin)
+                self.assertEqual(response.headers["x-robots-tag"], "noindex, nofollow")
+                self.assertIn("form-action 'self'", response.headers["content-security-policy"])
+                self.assertIn("geolocation=()", response.headers["permissions-policy"])
+
     def test_invalid_sign_in_settings(self):
         for env in (
             {},

@@ -238,6 +238,11 @@ async def response_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "form-action 'self'; frame-ancestors 'none'"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    if f"{request.url.scheme}://{request.url.netloc}" == group.production_origin:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 
 
