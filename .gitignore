@@ -8,8 +8,6 @@ python_modules/
 .env*
 !.env.example
 .local/
-/tools/*
-!/tools/index_drive.py
 *.log
 *.sql
 !migrations/*.sql
