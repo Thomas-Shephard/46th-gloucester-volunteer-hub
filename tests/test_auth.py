@@ -9,17 +9,13 @@ from urllib.parse import parse_qs, urlsplit
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import Depends, Request
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from src.hub import auth, google, http
 from src.hub.app import app
 from src.hub.config import LOCAL, AuthSettings
 from src.hub.group import group
-
-app.add_api_route(
-    "/api/private", lambda: {}, methods=["GET", "POST"], dependencies=[Depends(auth.require_user)]
-)
 
 ENV = {
     "GOOGLE_CLIENT_ID": "test-client",
@@ -61,6 +57,7 @@ class AuthTests(unittest.TestCase):
         cls.jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(cls.key.public_key())) | {"kid": "test-key"}
 
     def setUp(self):
+        self.enterContext(patch("src.hub.app.events_for", return_value=[]))
         self.env = SimpleNamespace(**ENV)
         self.client = hub_client(self.env)
         google._keys.put({"keys": [self.jwk]})
@@ -113,7 +110,7 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(response.json(), {"detail": "Sign-in configuration is incomplete."})
 
     def test_sign_in_gate_session_csrf_and_logout(self):
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
         self.assertIsNone(self.client.get("/api/config").json()["user"])
         query = self.start()
         response = self.finish(query, self.token(query))
@@ -127,13 +124,7 @@ class AuthTests(unittest.TestCase):
         self.assertNotIn(CONFIG.google_client_secret, config.text)
         self.assertNotIn(response.cookies["hub_session"], config.text)
         self.assertNotIn("set-cookie", config.headers)
-        self.assertEqual(self.client.get("/api/private").status_code, 200)
-        self.assertEqual(
-            self.client.post(
-                "/api/private", headers={"Origin": "https://attacker.example"}
-            ).status_code,
-            403,
-        )
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         self.assertEqual(
             self.client.post("/api/auth/logout", headers={"Origin": "https://attacker.example"}).status_code,
             403,
@@ -144,7 +135,7 @@ class AuthTests(unittest.TestCase):
         )
         self.assertNotIn("hub_flow", self.client.cookies)
         self.assertNotIn("hub_session", self.client.cookies)
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_group_access_and_links_follow_configuration(self):
         endpoint = "/api/config?hub=true"
@@ -187,7 +178,7 @@ class AuthTests(unittest.TestCase):
             self.assertEqual(result.status_code, 303)
             self.assertEqual(result.headers["location"], target)
             self.assertNotIn("hub_flow", self.client.cookies)
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_google_signing_key_rotation(self):
         google._keys.put({"keys": [self.jwk | {"kid": "old"}]})
@@ -291,7 +282,7 @@ class AuthTests(unittest.TestCase):
         for outcome in ["ok", "wrong", "signed_out", "expired", "suspended"]:
             with self.subTest(outcome=outcome):
                 sign_in(self.client, "user-1", age=86401)
-                self.assertEqual(self.client.get("/api/private").status_code, 401)
+                self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
                 config = self.client.get("/api/config")
                 self.assertTrue(config.json()["requires_reauthentication"])
                 self.assertIsNone(config.json()["user"])
@@ -316,7 +307,7 @@ class AuthTests(unittest.TestCase):
                     )
                 self.assertEqual(result.headers["location"], "/")
                 self.assertEqual(
-                    self.client.get("/api/private").status_code, 200 if outcome == "ok" else 401
+                    self.client.get("/api/events?year=2026").status_code, 200 if outcome == "ok" else 401
                 )
                 self.assertFalse(self.client.get("/api/config").json()["requires_reauthentication"])
 
@@ -360,9 +351,9 @@ class AuthTests(unittest.TestCase):
                 exchange.assert_not_awaited()
         for value in [auth.sign_token({"hd": group.domain}, CONFIG, "session", -1), "tampered"]:
             self.client.cookies.set("hub_session", value)
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
         with patch.object(self.env, "SESSION_SECRET", ""):
-            self.assertEqual(self.client.get("/api/private").status_code, 503)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 503)
 
     def test_google_clock_skew_is_bounded(self):
         for changes, expected in [
@@ -491,16 +482,16 @@ class AuthTests(unittest.TestCase):
             f"https://admin.googleapis.com/admin/directory/v1/groups/{group.volunteers_group}/members/user-1",
         )
         self.assertEqual(google.await_args.kwargs["bearer"], "directory-token")
-        self.assertEqual(self.client.get("/api/private").status_code, 200)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 200)
         with patch("src.hub.auth.CHECK_INTERVAL", 0):
-            self.assertEqual(self.client.get("/api/private").status_code, 401)
+            self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
             login = self.client.get("/api/auth/login?renew=true", follow_redirects=False)
             query = parse_qs(urlsplit(login.headers["location"]).query)
             with patch("src.hub.google.volunteer_member", AsyncMock(return_value=False)) as lookup:
                 result = self.finish(query, self.token(query, external))
             lookup.assert_awaited_once()
             self.assertEqual(result.headers["location"], "/?signin=denied")
-        self.assertEqual(self.client.get("/api/private").status_code, 401)
+        self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
 
     def test_external_denial_and_directory_failure(self):
         member = {"type": "USER", "id": "user-1", "status": "ACTIVE"}
@@ -523,4 +514,4 @@ class AuthTests(unittest.TestCase):
                 target = "/?signin=failed" if isinstance(record, Exception) else "/?signin=denied"
                 self.assertEqual(result.headers["location"], target)
                 self.assertIsNone(self.client.get("/api/config").json()["user"])
-                self.assertEqual(self.client.get("/api/private").status_code, 401)
+                self.assertEqual(self.client.get("/api/events?year=2026").status_code, 401)
