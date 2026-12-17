@@ -96,11 +96,13 @@ class UploadBatchTests(unittest.TestCase):
         self.album.assert_not_awaited()
 
     def test_folder_uses_london_date_and_safe_names(self):
-        event = Event(
-            id="stable",
-            title="Walk / climb",
-            startsAt="2026-06-30T23:30:00Z",
-            sections=[{"id": "one", "name": "Cubs"}, {"id": "two", "name": "Scouts"}],
+        event = Event.model_validate(
+            {
+                "id": "stable",
+                "title": "Walk / climb",
+                "startsAt": "2026-06-30T23:30:00Z",
+                "sections": [{"id": "one", "name": "Cubs"}, {"id": "two", "name": "Scouts"}],
+            }
         )
         self.assertEqual(
             event_destination(event), ["Photos", "2026", "Cubs and Scouts", "2026-07-01 Walk - climb"]

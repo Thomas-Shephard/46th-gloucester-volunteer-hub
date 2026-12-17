@@ -240,6 +240,8 @@ async def folder_id(request, slot, candidate):
         slot,
         candidate,
     )
+    if row is None:
+        raise HTTPException(503, "Could not reserve the folder. Please try again.")
     return row["id"]
 
 

@@ -39,7 +39,7 @@ class DriveTests(unittest.TestCase):
             self.assertTrue(get.await_args_list[0].args[0].startswith(drive.API + "files?"))
             self.assertEqual(get.await_args_list[0].kwargs["headers"]["Authorization"], "Bearer test")
             self.assertEqual(
-                token.await_args.args[1], "https://www.googleapis.com/auth/drive.metadata.readonly"
+                token.await_args_list[-1].args[1], "https://www.googleapis.com/auth/drive.metadata.readonly"
             )
 
     def test_shared_drive_scan_pages_without_recursing(self):
@@ -53,7 +53,7 @@ class DriveTests(unittest.TestCase):
         with patch("tools.index_drive.get", side_effect=pages) as get:
             photos = asyncio.run(index_drive.list_photos(None, ROOT, shared_drive=True))
         self.assertEqual(photos, {"b" * 64: "file"})
-        params = get.await_args.args[2]
+        params = get.await_args_list[-1].args[2]
         self.assertEqual(
             (params["corpora"], params["driveId"], params["q"], params["pageToken"]),
             ("drive", ROOT, "trashed=false", "next"),
@@ -73,7 +73,7 @@ class DriveTests(unittest.TestCase):
             with patch.object(index_drive, "OUTPUT", output):
                 index_drive.write_seed(ROOT, asyncio.run(index_drive.scan(None, ROOT)))
             self.assertEqual(get.await_count, 4)
-            self.assertIn("'nested' in parents", get.await_args.args[2]["q"])
+            self.assertIn("'nested' in parents", get.await_args_list[-1].args[2]["q"])
             self.db.execute("DELETE FROM indexed_roots")
             self.db.executescript(output.read_text())
             self.assertEqual(
@@ -157,11 +157,13 @@ class DriveTests(unittest.TestCase):
     def test_batch_destination_and_ticket_ownership(self):
         from src.hub.app import Event
 
-        camp = Event(
-            id="camp",
-            title="Autumn camp",
-            startsAt="2026-10-16T17:00:00Z",
-            sections=[{"id": "c", "name": "Cubs"}],
+        camp = Event.model_validate(
+            {
+                "id": "camp",
+                "title": "Autumn camp",
+                "startsAt": "2026-10-16T17:00:00Z",
+                "sections": [{"id": "c", "name": "Cubs"}],
+            }
         )
         with (
             patch("src.hub.app.events_for", return_value=[camp]),
@@ -250,7 +252,7 @@ class DriveTests(unittest.TestCase):
         with patch("src.hub.drive.call", return_value=(meta, None)) as remote:
             self.assertEqual(asyncio.run(reserve()), [7, 10])
             self.assertEqual(remote.await_count, 2)
-            self.assertIn("parents,trashed,appProperties", remote.await_args.args[1])
+            self.assertIn("parents,trashed,appProperties", remote.await_args_list[-1].args[1])
             meta["trashed"] = True
             with self.assertRaises(auth.HTTPException):
                 asyncio.run(drive.reserve_numbers(self.request, "folder", 1))
@@ -275,12 +277,14 @@ class DriveTests(unittest.TestCase):
             found = asyncio.run(drive.dated_albums(self.request, "2024-07-01"))
         self.assertEqual(found, [("manual:key", "album", ["Photos", "2024", "Cubs", "2024-07-01 Walk"])])
         self.assertIn("pageToken=next", remote.await_args_list[2].args[1])
-        self.assertIn("parents,trashed,name", remote.await_args.args[1])
+        self.assertIn("parents,trashed,name", remote.await_args_list[-1].args[1])
 
     def test_suggested_album_reuses_signed_folder_and_deduplicates_events(self):
         from src.hub.app import Event
 
-        event = Event(id="camp", title="Camp", startsAt="2024-06-30T23:30:00Z", sections=[])
+        event = Event.model_validate(
+            {"id": "camp", "title": "Camp", "startsAt": "2024-06-30T23:30:00Z", "sections": []}
+        )
         path = ["Photos", "2024", "Cubs and Scouts", "2024-07-01 Hike"]
         albums = [("manual:abc", "folder", path), ("live:camp", "linked", path)]
         with (
@@ -298,7 +302,9 @@ class DriveTests(unittest.TestCase):
             patch("src.hub.drive.reserve_numbers", AsyncMock(return_value=8)) as reserve,
         ):
             upload = self.client.post("/api/uploads/batch", json=body).json()
-            self.assertEqual(auth.verify_token(upload["album"], CONFIG, "album")["prefix"], "2024-07-01_Hike")
+            claims = auth.verify_token(upload["album"], CONFIG, "album")
+            assert claims is not None
+            self.assertEqual(claims["prefix"], "2024-07-01_Hike")
             self.assertEqual(reserve.call_args.args[1], "folder")
             self.assertEqual(
                 self.client.post("/api/uploads/batch", json={**body, "existing": "folder"}).status_code, 403
@@ -384,7 +390,7 @@ class DriveTests(unittest.TestCase):
         ):
             result = self.client.post("/api/uploads/start", json=body).json()
             self.assertTrue(result["pending_caption"])
-            meta = remote.await_args.args[3]
+            meta = remote.await_args_list[-1].args[3]
 
         def queued():
             return self.db.execute("SELECT * FROM caption_jobs").fetchall()
@@ -425,7 +431,8 @@ class DriveTests(unittest.TestCase):
         ):
             asyncio.run(catchup.run_one(self.request))
             self.assertEqual(
-                remote.await_args.args[2:], ("PATCH", {"name": "Camp_007_building-stick-shelters.jpg"})
+                remote.await_args_list[-1].args[2:],
+                ("PATCH", {"name": "Camp_007_building-stick-shelters.jpg"}),
             )
             self.assertFalse(queued())
             self.assertEqual(self.db.execute("SELECT count(*) FROM photo_activity").fetchone()[0], 1)
@@ -504,7 +511,7 @@ class DriveTests(unittest.TestCase):
         ):
             response = self.client.post("/api/uploads/start", json=body)
             self.assertEqual(response.status_code, 200)
-            meta = remote.await_args.args[3]
+            meta = remote.await_args_list[-1].args[3]
             self.assertNotIn("@", str(meta))
         receipt = {"receipt": response.json()["receipt"]}
         file = {**meta, "size": "10", "sha256Checksum": "a" * 64}
@@ -666,6 +673,7 @@ class DriveTests(unittest.TestCase):
             response = self.client.post("/api/uploads/start", json=body)
         self.assertEqual(response.status_code, 409)
         move = auth.verify_token(response.json()["detail"]["move_ticket"], CONFIG, "move")
+        assert move is not None
         self.assertEqual((move["size"], move["sha256"]), (7, stored))
         with patch("src.hub.drive.call", return_value=({**file, "size": "9"}, None)):
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 409)
@@ -726,6 +734,7 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(detail["target_album"], "Autumn camp")
         self.assertEqual(detail["taken_at"], "2026:10:16 14:32:00")
         claims = auth.verify_token(detail["move_ticket"], CONFIG, "move")
+        assert claims is not None
         self.assertEqual(claims["from"], "other-album")
         self.assertEqual(claims["folder"], "folder")
         self.assertEqual(remote.await_count, 2)
@@ -734,12 +743,12 @@ class DriveTests(unittest.TestCase):
         def claim(owner):
             return asyncio.run(idx.claim(self.request, ROOT, "hash", owner + "-id", owner))
 
-        self.assertEqual(claim("a")["id"], "a-id")
+        self.assertEqual(claim("a"), {"id": "a-id"})
         self.assertIsNone(claim("b"))
 
-        self.assertEqual(claim("a")["id"], "a-id")
+        self.assertEqual(claim("a"), {"id": "a-id"})
         self.db.execute("UPDATE photos SET expires=0")
-        self.assertEqual(claim("b")["id"], "a-id")
+        self.assertEqual(claim("b"), {"id": "a-id"})
         asyncio.run(idx.verified(self.request, ROOT, "hash", "a-id"))
         self.assertIsNone(claim("b"))
 

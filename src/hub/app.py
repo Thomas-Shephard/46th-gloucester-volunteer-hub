@@ -125,6 +125,8 @@ async def share_album(album: NewAlbum, request: Request):
         drive.root(request),
         album.model_dump_json(),
     )
+    if row is None:
+        raise HTTPException(503, "Could not create the album link. Please try again.")
     return {"id": row["id"]}
 
 
@@ -176,9 +178,10 @@ async def fetch_events(url, key):
         raise HTTPException(
             503, "Scoutworks access needs attention. Check the API key and its events:read permission."
         )
-    if response.status != 200:
+    data = json.loads(response.body) if response.status == 200 else None
+    if not isinstance(data, dict):
         raise HTTPException(502, "Scoutworks is unavailable. Please try again later.")
-    return json.loads(response.body)
+    return data
 
 
 _events_cache = {}
@@ -351,10 +354,11 @@ class UploadRecovery(BaseModel):
 @api.post("/uploads/batch")
 async def create_upload_batch(batch: Batch, request: Request, event_year: EventYear | None = None):
     config, user = drive.require(request)
+    existing = None
     if batch.existing is not None:
         _, existing = drive.read_ticket(request, batch.existing, "existing")
-        folder = existing["folder"]
         path = existing["destination"]
+        album_key = None
     elif batch.event_id is not None:
         if event_year is None:
             raise HTTPException(422, "Choose an event year.")
@@ -367,6 +371,7 @@ async def create_upload_batch(batch: Batch, request: Request, event_year: EventY
         album_key = f"live:{event.id}"
     else:
         album = batch.album
+        assert album is not None  # Batch requires exactly one destination.
         album.check_date()
         label = f"{album.date.isoformat()} {album.name}" if album.date else album.name
         path = ["Photos", str(album.year), album.section, label]
@@ -374,7 +379,9 @@ async def create_upload_batch(batch: Batch, request: Request, event_year: EventY
 
     await drive.check_membership(request)
     await drive.idx.require_index(request, drive.root(request))
-    if batch.existing is None:
+    if existing is not None:
+        folder = existing["folder"]
+    else:
         folder = await drive.album(request, path[1:], album_key)
     first = await drive.reserve_numbers(request, folder, len(batch.photos))
     if batch.album:
