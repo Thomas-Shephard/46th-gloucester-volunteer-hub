@@ -106,6 +106,33 @@ class AuthTests(unittest.TestCase):
         )
         self.assertEqual(self.client.get("/api/private").status_code, 401)
 
+    def test_group_access_and_links_follow_configuration(self):
+        endpoint = "/api/config?hub=true"
+        self.assertEqual(self.client.get(endpoint).json()["links"], {})
+        sign_in(self.client)
+        previous = auth.DOMAIN
+        other = "elsewhere.test" if previous == "example.test" else "example.test"
+        with (
+            patch("src.auth.DOMAIN", other),
+            patch("src.auth.VOLUNTEERS", "team@example.test"),
+            patch("src.group.LINKS", {"Example": [("Shop", "https://example.test/", "shop")]}),
+        ):
+            self.assertIsNone(self.client.get(endpoint).json()["user"])
+            query = self.start()
+            with patch("src.auth.volunteer_member", return_value=False) as member:
+                denied = self.finish(
+                    query, self.token(query, {"hd": previous, "email": "leader@" + previous})
+                )
+                self.assertEqual(denied.headers["location"], "/?signin=denied")
+                member.assert_awaited_once()
+                query = self.start()
+                self.finish(query, self.token(query))
+                member.assert_awaited_once()
+            self.assertEqual(self.client.get(endpoint).json()["links"]["Example"][0][0], "Shop")
+            self.assertEqual(self.client.get("/api/config").json()["links"], {})
+            with patch("src.auth.VOLUNTEERS", "new-team@example.test"):
+                self.assertIsNone(self.client.get(endpoint).json()["user"])
+
     def test_browser_cancellation_and_failed_sign_in(self):
         for error, target in [("access_denied", "/"), ("server_error", "/?signin=failed")]:
             query = self.start()

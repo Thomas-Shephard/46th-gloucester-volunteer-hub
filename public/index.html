@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1979b5">
+  <meta name="description" content="Useful tools and links for Scout group volunteers.">
+  <title>Volunteer hub</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/hub.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <main id="main">
+    <section id="login-screen" hidden aria-labelledby="login-heading">
+      <img class="group-mark" src="/assets/scouts-mark.png" width="72" height="66" alt="Scouts">
+      <h1 id="login-heading"></h1>
+      <a id="sign-in" href="/api/auth/login"><img src="/assets/google-signin.png" width="180" height="40" alt="Sign in with Google"></a>
+      <p id="login-description"></p>
+    </section>
+    <noscript>Enable JavaScript to sign in and use the volunteer hub.</noscript>
+    <div id="hub" hidden>
+      <header class="page-links">
+        <span id="welcome"></span>
+        <button id="sign-out" class="text-button" type="button">Sign out</button>
+      </header>
+      <h1 class="visually-hidden">Volunteer hub</h1>
+      <input id="link-search" type="search" aria-label="Search volunteer links" placeholder="Search links" autocomplete="off">
+      <p id="no-links" role="status" hidden>No matching links. Try a different word.</p>
+      <nav class="hub-links" id="links" aria-label="Volunteer tools"></nav>
+    </div>
+    <div id="feedback" role="status" aria-live="polite"></div>
+  </main>
+</body>
+</html>

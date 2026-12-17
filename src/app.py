@@ -1,5 +1,7 @@
+import re
+
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 if __package__:
     from . import auth, group
@@ -36,6 +38,22 @@ async def response_headers(request, call_next):
     return response
 
 
+@app.get("/api/links/{link}")
+async def volunteer_link(request: Request, link: str):
+    if link == "archive":
+        base, setting = "https://drive.google.com/drive/folders/", "ARCHIVE_DRIVE_ID"
+    elif link == "incident":
+        base, setting = "https://forms.gle/", "GROUP_INCIDENT_ID"
+    elif link == "activity":
+        base, setting = "https://forms.gle/", "ACTIVITY_FORM_ID"
+    else:
+        raise HTTPException(404, "Unknown link.")
+    target = auth.binding(request, setting)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", target):
+        raise HTTPException(503, "This link isn't configured.")
+    return RedirectResponse(base + target)
+
+
 @app.get("/api/config")
 async def config(request: Request, hub: bool = False):
     settings = request.state.config
@@ -43,6 +61,7 @@ async def config(request: Request, hub: bool = False):
     return {
         "name": group.NAME,
         "short_name": group.SHORT_NAME,
+        "links": group.LINKS if user and hub else {},
         "login_enabled": bool(settings),
         "user": user,
         "recheck": getattr(request.state, "recheck", False),
