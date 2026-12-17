@@ -27,6 +27,7 @@ MIMES = {
     ".heif": "image/heif",
 }
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+MAX_ALBUM_PAGES = 5
 RECOVERY_SECONDS = 7 * 24 * 60 * 60
 
 
@@ -144,7 +145,8 @@ async def dated_albums(request, day):
     }
     albums = []
     sections = {}
-    while True:
+    tokens = set()
+    for _ in range(MAX_ALBUM_PAGES):
         page, _ = await call(request, "files?" + urlencode(params))
         if page.get("incompleteSearch"):
             raise HTTPException(503, "Drive search incomplete.")
@@ -167,9 +169,14 @@ async def dated_albums(request, day):
                     continue
                 sections[parent] = meta["name"]
             albums.append((key, item["id"], ["Photos", day[:4], sections[parent], item["name"]]))
-        if not page.get("nextPageToken"):
+        token = page.get("nextPageToken")
+        if not token:
             return albums
-        params["pageToken"] = page["nextPageToken"]
+        if token in tokens:
+            break
+        tokens.add(token)
+        params["pageToken"] = token
+    raise HTTPException(503, "Drive search incomplete.")
 
 
 async def album(request, path, key):
