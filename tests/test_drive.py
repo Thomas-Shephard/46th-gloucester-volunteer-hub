@@ -391,6 +391,18 @@ class DriveTests(unittest.TestCase):
         self.assertIn("pageToken=next", remote.await_args_list[2].args[1])
         self.assertIn("parents,trashed,name", remote.await_args_list[-1].args[1])
 
+    def test_drive_suggestions_stop_on_repeated_or_endless_pages(self):
+        for tokens in (["a", "b", "a"], [str(i) for i in range(drive.MAX_ALBUM_PAGES)]):
+            pages = [{"files": [], "nextPageToken": token} for token in tokens]
+            with (
+                self.subTest(tokens=tokens),
+                patch("src.hub.drive.request_json", side_effect=pages) as remote,
+            ):
+                with self.assertRaises(auth.HTTPException) as error:
+                    asyncio.run(drive.dated_albums(self.request, CalendarDate(2024, 7, 1), exclude=set()))
+                self.assertEqual(error.exception.status_code, 503)
+                self.assertEqual(remote.await_count, len(tokens))
+
     def test_suggested_album_reuses_signed_folder_and_deduplicates_events(self):
         event = Event(id="camp", title="Camp", startsAt="2024-06-30T23:30:00Z", endsAt=None, sections=[])
         folders = [

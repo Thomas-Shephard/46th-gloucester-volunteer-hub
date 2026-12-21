@@ -126,11 +126,8 @@ async def dated_albums(request, day: date, *, exclude):
     }
     albums = {}
     sections = {}
-    while True:
-        page = await request_json(request, "files?" + urlencode(params))
-        if page.get("incompleteSearch"):
-            raise HTTPException(503, "Drive search incomplete.")
-        for item in page["files"]:
+    async for folders in folder_pages(request, params):
+        for item in folders:
             key = item.get("appProperties", {}).get("album", "")
             if key in exclude or key in albums or not key.startswith(("manual:", "live:")):
                 continue
@@ -149,9 +146,7 @@ async def dated_albums(request, day: date, *, exclude):
             section = sections[parent]
             if section is not None:
                 albums[key] = (item["id"], ["Photos", str(day.year), section, item["name"]])
-        if not page.get("nextPageToken"):
-            return albums
-        params["pageToken"] = page["nextPageToken"]
+    return albums
 
 
 def escape_query_value(value):
