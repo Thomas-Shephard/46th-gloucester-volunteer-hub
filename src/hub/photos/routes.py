@@ -281,8 +281,3 @@ async def recover_upload(receipt: Ticket, request: Request):
     )
     drive.validate_upload_url(url)
     return {"url": url, "mime": data["mime"], "sha256": data["sha256"]}
-
-
-@router.post("/uploads/move")
-async def move_upload(receipt: Ticket, request: Request):
-    return await transfers.move_photo(request, receipt)

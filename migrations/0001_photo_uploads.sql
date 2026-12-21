@@ -43,21 +43,20 @@ CREATE TABLE photos (
     reservation_owner TEXT,
     expires_at INTEGER NOT NULL DEFAULT 0,
     upload_token TEXT,
+    uploader_email TEXT,
+    upload_album_id TEXT,
+    verified_at INTEGER,
+    CHECK ((upload_token IS NULL) = (uploader_email IS NULL)),
+    CHECK ((upload_token IS NULL) = (upload_album_id IS NULL)),
+    CHECK ((upload_token IS NULL) = (verified_at IS NULL)),
     PRIMARY KEY (root_id, file_id),
     UNIQUE (root_id, sha256)
 ) STRICT;
 
+CREATE UNIQUE INDEX upload_tokens ON photos (upload_token) WHERE upload_token IS NOT NULL;
+
 CREATE UNIQUE INDEX photo_originals ON photos (root_id, original_sha256)
 WHERE original_sha256 IS NOT NULL;
-
-CREATE TABLE move_locks (
-    root_id TEXT NOT NULL,
-    file_id TEXT NOT NULL,
-    owner TEXT NOT NULL,
-    expires_at INTEGER NOT NULL,
-    PRIMARY KEY (root_id, file_id),
-    FOREIGN KEY (root_id, file_id) REFERENCES photos (root_id, file_id)
-) STRICT;
 
 CREATE TABLE upload_attempts (
     token TEXT PRIMARY KEY,
@@ -78,22 +77,6 @@ CREATE TABLE upload_attempts (
 CREATE INDEX attempts_by_file ON upload_attempts (root_id, file_id);
 CREATE INDEX attempts_expiry ON upload_attempts (expires_at) WHERE expires_at IS NOT NULL;
 
-CREATE TABLE photo_activity (
-    token TEXT PRIMARY KEY,
-    root_id TEXT NOT NULL,
-    file_id TEXT NOT NULL,
-    email TEXT NOT NULL,
-    previous_album_id TEXT,
-    album_id TEXT NOT NULL,
-    recorded_at INTEGER NOT NULL DEFAULT (unixepoch()),
-    FOREIGN KEY (root_id, file_id) REFERENCES photos (root_id, file_id)
-) STRICT;
-
-CREATE UNIQUE INDEX original_upload ON photo_activity (root_id, file_id)
-WHERE previous_album_id IS NULL;
-
-CREATE INDEX file_history ON photo_activity (root_id, file_id, recorded_at);
-
 CREATE TABLE caption_jobs (
     root_id TEXT NOT NULL,
     file_id TEXT NOT NULL,
@@ -107,17 +90,10 @@ CREATE TABLE caption_jobs (
 
 CREATE INDEX caption_due ON caption_jobs (root_id, due_at);
 
--- Verification, attribution and caption scheduling must succeed together.
+-- Schedule captions and clear attempts in the same transaction as verification.
 CREATE TRIGGER record_upload AFTER UPDATE OF upload_token ON photos
 WHEN NEW.upload_token IS NOT NULL
 BEGIN
-    INSERT INTO photo_activity (token, root_id, file_id, email, album_id)
-    SELECT token, root_id, file_id, email, album_id
-    FROM upload_attempts
-    WHERE token = NEW.upload_token AND root_id = NEW.root_id AND file_id = NEW.file_id;
-
-    SELECT RAISE(ABORT, 'Missing upload attempt') WHERE changes() = 0;
-
     INSERT INTO caption_jobs (root_id, file_id, sha256, name)
     SELECT root_id, file_id, NEW.sha256, pending_name
     FROM upload_attempts

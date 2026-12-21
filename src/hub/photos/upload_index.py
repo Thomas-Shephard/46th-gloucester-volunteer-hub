@@ -1,11 +1,6 @@
-import secrets
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-
 from fastapi import HTTPException, Request
 
 RESERVATION_SECONDS = 300
-MOVE_LOCK_SECONDS = 600
 
 
 async def query(request: Request, sql: str, *args):
@@ -235,7 +230,10 @@ async def confirm_upload(
             stored_size = attempt.stored_size,
             reservation_owner = NULL,
             expires_at = 0,
-            upload_token = attempt.token
+            upload_token = attempt.token,
+            uploader_email = attempt.email,
+            upload_album_id = attempt.album_id,
+            verified_at = unixepoch()
         FROM upload_attempts AS attempt
         WHERE attempt.token = ? AND attempt.root_id = ? AND attempt.file_id = ?
           AND attempt.sha256 = ? AND attempt.stored_size = ? AND attempt.album_id = ?
@@ -277,53 +275,3 @@ async def confirm_upload(
     )
     if not already_confirmed:
         raise HTTPException(409, "Could not verify this upload. Please check the album before retrying.")
-
-
-@asynccontextmanager
-async def lock_photo(request: Request, root_id: str, file_id: str) -> AsyncGenerator[None]:
-    owner = secrets.token_hex(16)
-    row = await query(
-        request,
-        """
-        INSERT INTO move_locks (root_id, file_id, owner, expires_at)
-        VALUES (?, ?, ?, unixepoch() + ?)
-        ON CONFLICT (root_id, file_id) DO UPDATE SET
-            owner = excluded.owner, expires_at = excluded.expires_at
-        WHERE expires_at <= unixepoch()
-        RETURNING file_id
-        """,
-        root_id,
-        file_id,
-        owner,
-        MOVE_LOCK_SECONDS,
-    )
-    if not row:
-        raise HTTPException(409, "Someone is updating this photo. Try again shortly.")
-    try:
-        yield
-    finally:
-        await query(
-            request,
-            "DELETE FROM move_locks WHERE root_id = ? AND file_id = ? AND owner = ?",
-            root_id,
-            file_id,
-            owner,
-        )
-
-
-async def record_move(
-    request: Request, root_id: str, file_id: str, previous_album_id: str, album_id: str, token: str
-) -> None:
-    await query(
-        request,
-        """
-        INSERT INTO photo_activity (token, root_id, file_id, email, previous_album_id, album_id)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (token) DO NOTHING
-        """,
-        token,
-        root_id,
-        file_id,
-        request.state.session.user.email,
-        previous_album_id,
-        album_id,
-    )
