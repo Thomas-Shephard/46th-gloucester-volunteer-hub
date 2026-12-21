@@ -9,7 +9,7 @@ from upload_helpers import UploadTestCase
 from src.hub import auth
 from src.hub.config import LOCAL
 from src.hub.group import group
-from src.hub.photos import drive, transfers
+from src.hub.photos import drive, uploads
 from src.hub.photos.routes import NewAlbum, event_destination, sanitise_folder_name, section_folder
 from src.hub.scoutworks import Event, Section
 
@@ -68,7 +68,7 @@ class UploadBatchTests(unittest.TestCase):
         self.enterContext(patch.object(group, "album_sections", ("Cubs", "Scouts", "Music")))
         self.client = hub_client(SimpleNamespace(**ENV), headers={"Origin": LOCAL})
         sign_in(self.client)
-        self.enterContext(patch("src.hub.photos.transfers.enabled", return_value=True))
+        self.enterContext(patch("src.hub.photos.uploads.enabled", return_value=True))
         self.prepare = self.enterContext(patch("src.hub.photos.upload_index.prepare_batch"))
         self.create_folder = self.enterContext(
             patch("src.hub.photos.drive.get_or_create_album", return_value="folder")
@@ -226,7 +226,7 @@ class UploadBatchTests(unittest.TestCase):
         data = auth.verify_token(response.json()["album"], CONFIG, "album")
         assert data is not None
         self.assertEqual(
-            transfers.upload_name(data, "IMG.JPG", 0, "roasting campfire marshmallows"),
+            uploads.upload_name(data, "IMG.JPG", 0, "roasting campfire marshmallows"),
             "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
         )
 
@@ -237,9 +237,7 @@ class UploadBatchTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 data = auth.verify_token(response.json()["album"], CONFIG, "album")
                 assert data is not None
-                self.assertEqual(
-                    transfers.upload_name(data, "a.jpg", 0, ""), f"{stamp}_Woodland-walk_001.jpg"
-                )
+                self.assertEqual(uploads.upload_name(data, "a.jpg", 0, ""), f"{stamp}_Woodland-walk_001.jpg")
 
 
 class AlbumLinkTests(UploadTestCase):

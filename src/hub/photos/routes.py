@@ -12,7 +12,7 @@ from .. import auth, scoutworks
 from ..config import binding
 from ..group import group
 from ..scoutworks import LONDON
-from . import drive, transfers, upload_index
+from . import drive, upload_index, uploads
 
 router = APIRouter()
 MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -30,7 +30,7 @@ class Photo(BaseModel):
     def photo_name(cls, value: str) -> str:
         if any(ord(c) < 32 or c in "/\\" for c in value):
             raise ValueError("Use a file name, not a path")
-        if splitext(value)[1].lower() not in transfers.MIMES:
+        if splitext(value)[1].lower() not in uploads.MIMES:
             raise ValueError("Choose JPEG, PNG, WebP, HEIC or HEIF photos")
         return value
 
@@ -128,7 +128,7 @@ async def resolve_destination(
     request: Request, batch: UploadBatch, event_year: int | None, root: str
 ) -> tuple[str, str]:
     if batch.existing:
-        _, existing = transfers.read_ticket(request, batch.existing, "album_match")
+        _, existing = uploads.read_ticket(request, batch.existing, "album_match")
     elif batch.album:
         album = batch.album
         label = f"{album.date} {album.name}" if album.date else album.name
@@ -159,8 +159,8 @@ async def resolve_destination(
 
 @router.post("/album-links")
 async def share_album(album: NewAlbum, request: Request):
-    transfers.require(request)
-    await transfers.check_membership(request)
+    uploads.require(request)
+    await uploads.check_membership(request)
     row = await upload_index.query(
         request,
         """
@@ -175,7 +175,7 @@ async def share_album(album: NewAlbum, request: Request):
 
 @router.get("/album-links/{link_id}")
 async def shared_album(link_id: str, request: Request):
-    transfers.require(request)
+    uploads.require(request)
     row = await upload_index.query(
         request,
         "SELECT album_json FROM album_links WHERE root_id = ? AND id = ?",
@@ -192,7 +192,7 @@ async def shared_album(link_id: str, request: Request):
 
 @router.get("/album-matches")
 async def album_matches(request: Request, day: CalendarDate):
-    config, user = transfers.require(request)
+    config, user = uploads.require(request)
     now = datetime.now(LONDON)
     if day.year < group.founding_year or day > now.date():
         raise HTTPException(422, "Choose a valid start date.")
@@ -233,9 +233,9 @@ async def album_matches(request: Request, day: CalendarDate):
 async def create_upload_batch(
     batch: UploadBatch, request: Request, event_year: scoutworks.EventYear | None = None
 ):
-    config, user = transfers.require(request)
+    config, user = uploads.require(request)
     root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
-    await transfers.check_membership(request)
+    await uploads.check_membership(request)
     folder, prefix = await resolve_destination(request, batch, event_year, root)
     count = len(batch.photos)
     first = await upload_index.reserve_numbers(request, root, folder, count)
@@ -250,39 +250,34 @@ async def create_upload_batch(
         },
         config,
         "album",
-        transfers.RECOVERY_SECONDS,
+        uploads.RECOVERY_SECONDS,
     )
-    return {"album": ticket, "access": transfers.upload_access(config, ticket, user.sub)}
+    return {"album": ticket, "access": uploads.upload_access(config, ticket, user.sub)}
 
 
 @router.post("/uploads/resume")
 async def resume_batch(album: Ticket, request: Request):
-    config, data = transfers.read_ticket(request, album, "album")
-    await transfers.check_membership(request)
-    return {"access": transfers.upload_access(config, album, data["sub"])}
+    config, data = uploads.read_ticket(request, album, "album")
+    await uploads.check_membership(request)
+    return {"access": uploads.upload_access(config, album, data["sub"])}
 
 
 @router.post("/uploads/start")
 async def start_upload(body: StartUpload, request: Request):
-    return await transfers.start_file(request, body)
+    return await uploads.start_file(request, body)
 
 
 @router.post("/uploads/complete")
 async def complete_upload(receipt: Ticket, request: Request):
-    return await transfers.complete(request, receipt)
+    return await uploads.complete(request, receipt)
 
 
 @router.post("/uploads/recover")
 async def recover_upload(receipt: Ticket, request: Request):
-    config, data = transfers.read_ticket(request, receipt, "upload")
-    transfers.check_upload_access(request, config, data["sub"], data["batch"])
+    config, data = uploads.read_ticket(request, receipt, "upload")
+    uploads.check_upload_access(request, config, data["sub"], data["batch"])
     url = await upload_index.pending_upload_url(
         request, data["token"], data["root"], data["id"], data["folder"]
     )
     drive.validate_upload_url(url)
     return {"url": url, "mime": data["mime"], "sha256": data["sha256"]}
-
-
-@router.post("/uploads/move")
-async def move_upload(receipt: Ticket, request: Request):
-    return await transfers.move_photo(request, receipt)

@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from helpers import CONFIG, sign_in
@@ -7,9 +7,10 @@ from upload_helpers import ROOT, IndexTestCase, UploadTestCase, album_ticket
 
 from src.hub import auth
 from src.hub.group import group
-from src.hub.photos import drive, transfers
+from src.hub.photos import drive, uploads
 from src.hub.photos import upload_index as idx
 
+ALBUM = {"root": ROOT, "folder": "folder"}
 PHOTO = {"name": "renamed.jpg", "size": 10}
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?upload_id=secret"
 
@@ -69,8 +70,8 @@ class UploadAccessTests(UploadTestCase):
             with (
                 patch("src.hub.photos.drive.verify_folder"),
                 patch(
-                    "src.hub.photos.transfers.find_or_reserve_photo",
-                    return_value=({"parents": ["folder"]}, None),
+                    "src.hub.photos.uploads.find_or_reserve_photo",
+                    return_value=({"verified": True, "duplicate": True}, None),
                 ),
             ):
                 self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 403)
@@ -85,10 +86,9 @@ class UploadAccessTests(UploadTestCase):
             self.assertEqual(self.client.post("/api/uploads/resume", json={"album": album}).status_code, 200)
             self.assertEqual(member.await_count, 2)
 
-    def test_removed_volunteer_cannot_start_resume_or_move(self):
+    def test_removed_volunteer_cannot_start_or_resume(self):
         sign_in(self.client, internal=False)
         batch = {"album": {"name": "Camp", "year": 2024, "sections": ["Cubs"]}, "photos": [PHOTO]}
-        move = auth.sign_token({"sub": "leader", "root": ROOT}, CONFIG, "move", 900)
         with (
             patch("src.hub.google.volunteer_member", return_value=False) as member,
             patch.object(drive, "get_or_create_album") as create,
@@ -96,7 +96,6 @@ class UploadAccessTests(UploadTestCase):
             for action, payload in [
                 ("batch", batch),
                 ("resume", {"album": album_ticket()}),
-                ("move", {"receipt": move}),
             ]:
                 with self.subTest(action=action):
                     self.assertEqual(
@@ -110,9 +109,9 @@ class UploadAccessTests(UploadTestCase):
 class FilenameTests(unittest.TestCase):
     def test_filename_uses_album_number_and_safe_caption(self):
         data = {"prefix": "2026-10-16_Camp", "first": 12}
-        self.assertEqual(transfers.upload_name(data, "IMG.PNG", 1, ""), "2026-10-16_Camp_013.png")
+        self.assertEqual(uploads.upload_name(data, "IMG.PNG", 1, ""), "2026-10-16_Camp_013.png")
         self.assertEqual(
-            transfers.upload_name(data, "IMG.PNG", 0, "../Trees / & tents"),
+            uploads.upload_name(data, "IMG.PNG", 0, "../Trees / & tents"),
             "2026-10-16_Camp_012_trees-tents.png",
         )
 
@@ -141,7 +140,7 @@ class IndexedPhotoTests(IndexTestCase):
                 patch("src.hub.photos.drive.request_json", return_value={**good, **changes}),
                 self.assertRaises(HTTPException),
             ):
-                await transfers.find_or_reserve_photo(self.request, "a" * 64, 10, "owner")
+                await uploads.find_or_reserve_photo(self.request, ALBUM, "a" * 64, 10, "owner")
 
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
         await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
@@ -156,14 +155,17 @@ class IndexedPhotoTests(IndexTestCase):
             "size": "10",
             "appProperties": {"uploadToken": token},
         }
-        with patch.object(drive, "verify_folder"), patch.object(drive, "request_json") as remote:
+        with (
+            patch.object(drive, "verify_folder", return_value={}),
+            patch.object(drive, "request_json") as remote,
+        ):
             for changes in ({"size": "8"}, {"sha256Checksum": "second"}, {"parents": ["other"]}):
                 remote.return_value = {**file, **changes}
                 with self.subTest(changes=changes), self.assertRaises(HTTPException):
-                    await transfers.find_or_reserve_photo(self.request, "second", 8, "c", "original")
+                    await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
             remote.return_value = file
-            result = await transfers.find_or_reserve_photo(self.request, "second", 8, "c", "original")
-            self.assertEqual(result, (file, None))
+            result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
+            self.assertTrue(result[0]["duplicate"])
         with self.assertRaises(HTTPException):
             await idx.confirm_upload(self.request, ROOT, "second", "file", second, 8, "folder")
         row = self.db.execute(
@@ -172,7 +174,7 @@ class IndexedPhotoTests(IndexTestCase):
         self.assertEqual(tuple(row), ("first", "original", 10, token))
 
 
-class TransferTests(UploadTestCase):
+class UploadWorkflowTests(UploadTestCase):
     def start_upload(self):
         body = upload_body(album_ticket())
         self.enterContext(patch.object(drive, "verify_folder"))
@@ -227,7 +229,7 @@ class TransferTests(UploadTestCase):
                 patch("src.hub.photos.drive.request_json", return_value={**good, **changes}),
             ):
                 self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 409)
-                self.assertIsNone(self.db.execute("SELECT 1 FROM photo_activity").fetchone())
+                self.assertIsNone(self.db.execute("SELECT uploader_email FROM photos").fetchone()[0])
         with patch.object(drive, "request_json", return_value=good):
             self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
 
@@ -246,10 +248,10 @@ class TransferTests(UploadTestCase):
         self.assertFalse(self.db.execute("SELECT * FROM upload_attempts").fetchall())
         self.assertEqual(self.client.post("/api/uploads/recover", json=receipt).status_code, 409)
         row = self.db.execute(
-            "SELECT file_id, email, previous_album_id, album_id, recorded_at FROM photo_activity"
+            "SELECT file_id, uploader_email, upload_album_id, verified_at FROM photos"
         ).fetchone()
-        self.assertEqual(row[:4], ("file", "leader@" + group.domain, None, "folder"))
-        self.assertGreater(row["recorded_at"], 0)
+        self.assertEqual(row[:3], ("file", "leader@" + group.domain, "folder"))
+        self.assertGreater(row["verified_at"], 0)
 
     def test_recovery_requires_the_original_account_batch_and_pending_attempt(self):
         body, payload, _ = self.start_upload()
@@ -272,10 +274,10 @@ class TransferTests(UploadTestCase):
         sign_in(self.client, internal=False)
         self.assertEqual(recover().status_code, 403)
         self.assertEqual(
-            recover(access=transfers.upload_access(CONFIG, "another batch", "leader")).status_code, 403
+            recover(access=uploads.upload_access(CONFIG, "another batch", "leader")).status_code, 403
         )
         self.assertEqual(
-            recover(access=transfers.upload_access(CONFIG, body["album"], "leader")).json(), expected
+            recover(access=uploads.upload_access(CONFIG, body["album"], "leader")).json(), expected
         )
         sign_in(self.client)
         self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = "other-root"
@@ -301,7 +303,7 @@ class DuplicateTests(UploadTestCase):
             "INSERT INTO photos (root_id, sha256, file_id) VALUES (?,?,?)", (ROOT, "a" * 64, "existing")
         )
         with (
-            patch.object(drive, "verify_folder"),
+            patch.object(drive, "verify_folder") as verify,
             patch.object(drive, "request_json", return_value=file),
             patch.object(drive, "start_resumable_upload") as upload,
         ):
@@ -311,47 +313,38 @@ class DuplicateTests(UploadTestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["duplicate"])
-        self.assertFalse(self.db.execute("SELECT * FROM photo_activity").fetchall())
+        self.assertIsNone(self.db.execute("SELECT uploader_email FROM photos").fetchone()[0])
         self.assertTrue(response.json()["verified"])
         self.assertNotIn("url", response.json())
+        verify.assert_awaited_once()
         upload.assert_not_awaited()
 
-    def test_duplicate_in_another_album_offers_a_move(self):
+    def test_duplicate_links_to_its_existing_album(self):
         ticket = album_ticket()
         other = {"id": "other-file", "size": "10", "sha256Checksum": "a" * 64, "parents": ["other-album"]}
         other["imageMediaMetadata"] = {"time": "2026:10:16 14:32:00"}
         self.db.execute(
             "INSERT INTO photos (root_id, sha256, file_id) VALUES (?,?,?)", (ROOT, "a" * 64, "other-file")
         )
-        remote = AsyncMock(
-            side_effect=[
-                other,
-                {"name": "Summer camp", "appProperties": {"album": "live:summer"}},
-            ]
-        )
         with (
-            patch("src.hub.photos.drive.verify_folder", return_value={"name": "Autumn camp"}),
-            patch("src.hub.photos.drive.request_json", remote),
+            patch.object(drive, "verify_folder", return_value={"name": "Summer camp"}),
+            patch.object(drive, "request_json", return_value=other) as remote,
             patch.object(drive, "start_resumable_upload") as upload,
         ):
             result = self.client.post(
                 "/api/uploads/start",
                 json=upload_body(ticket),
             )
-        self.assertEqual(result.status_code, 409)
-        detail = result.json()["detail"]
-        self.assertEqual(detail["code"], "different_album")
+        self.assertEqual(result.status_code, 200)
+        detail = result.json()
+        self.assertTrue(detail["duplicate"])
         self.assertEqual(detail["current_album"], "Summer camp")
-        self.assertEqual(detail["target_album"], "Autumn camp")
+        self.assertEqual(detail["current_url"], drive.FOLDER_URL + "other-album")
         self.assertEqual(detail["taken_at"], "2026:10:16 14:32:00")
-        claims = auth.verify_token(detail["move_ticket"], CONFIG, "move")
-        assert claims is not None
-        self.assertTrue(claims["nonce"])
-        self.assertEqual(claims["from"], "other-album")
-        self.assertEqual(claims["folder"], "folder")
+        remote.assert_awaited_once()
         upload.assert_not_awaited()
 
-    async def test_move_offer_requires_the_stored_size_and_checksum(self):
+    async def test_duplicate_checks_stored_size_after_recompression(self):
         original, stored = "a" * 64, "b" * 64
         await idx.reserve_photo(self.request, ROOT, stored, "file", "owner", original, 7)
         await idx.confirm_upload(
@@ -367,134 +360,13 @@ class DuplicateTests(UploadTestCase):
             "sha256": "c" * 64,
             "original_sha256": original,
         }
-        with patch("src.hub.photos.drive.request_json", side_effect=[file, {"name": "Old"}]):
+        with patch("src.hub.photos.drive.request_json", return_value=file):
             response = self.client.post("/api/uploads/start", json=body)
-        self.assertEqual(response.status_code, 409)
-        move = auth.verify_token(response.json()["detail"]["move_ticket"], CONFIG, "move")
-        assert move is not None
-        self.assertEqual((move["size"], move["sha256"]), (7, stored))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["duplicate"])
         with patch.object(drive, "request_json", return_value={**file, "size": "9"}) as remote:
             changed = self.client.post("/api/uploads/start", json=body)
             self.assertEqual(changed.status_code, 409)
             self.assertIsInstance(changed.json()["detail"], str)
             remote.assert_awaited_once()
         self.assertEqual(self.db.execute("SELECT count(*) FROM photos").fetchone()[0], 1)
-
-
-class MoveTests(UploadTestCase):
-    def setUp(self):
-        super().setUp()
-        self.db.execute(
-            "INSERT INTO photos (root_id, file_id, sha256) VALUES (?, ?, ?)", (ROOT, "photo", "a" * 64)
-        )
-        self.data = {
-            "sub": "leader",
-            "root": ROOT,
-            "id": "photo",
-            "nonce": "move-token",
-            "from": "old",
-            "folder": "new",
-            "size": 10,
-            "sha256": "a" * 64,
-        }
-        self.ticket = auth.sign_token(self.data, CONFIG, "move", 900)
-        self.original = {"id": "photo", "parents": ["old"], "size": "10", "sha256Checksum": "a" * 64}
-        self.moved = {
-            **self.original,
-            "parents": ["new"],
-            "appProperties": {"moveToken": self.data["nonce"]},
-        }
-
-    def move(self, **headers):
-        return self.client.post("/api/uploads/move", json={"receipt": self.ticket}, headers=headers)
-
-    def test_move_is_safe_to_retry(self):
-        self.db.execute(
-            "INSERT INTO photo_activity (token,root_id,file_id,email,album_id) VALUES (?,?,?,?,?)",
-            ("upload", ROOT, "photo", "original@example.org", "old"),
-        )
-        with (
-            patch.object(drive, "verify_folder"),
-            patch.object(drive, "request_json", side_effect=[self.original, self.moved]) as remote,
-        ):
-            response = self.move()
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["verified"])
-        mutation = remote.await_args_list[1]
-        self.assertEqual(mutation.args[2], "PATCH")
-        self.assertEqual(mutation.args[3]["appProperties"], self.moved["appProperties"])
-        self.assertIn("addParents=new", mutation.args[1])
-        self.assertIn("removeParents=old", mutation.args[1])
-        with (
-            patch("src.hub.photos.drive.verify_folder"),
-            patch("src.hub.photos.drive.request_json", return_value=self.moved) as remote,
-        ):
-            self.assertEqual(self.move().status_code, 200)
-            self.assertEqual(remote.await_count, 1)
-        rows = self.db.execute(
-            "SELECT file_id,email,previous_album_id,album_id FROM photo_activity ORDER BY rowid"
-        ).fetchall()
-        self.assertEqual(
-            [tuple(r) for r in rows],
-            [
-                ("photo", "original@example.org", None, "old"),
-                ("photo", "leader@" + group.domain, "old", "new"),
-            ],
-        )
-
-    def test_move_rejects_changed_photos_without_writing(self):
-        for changes in [
-            {"parents": ["new"], "appProperties": {"moveToken": "another-move"}},
-            {"parents": ["third"]},
-            {"sha256Checksum": "b" * 64},
-            {"size": "20"},
-            {"trashed": True},
-        ]:
-            with (
-                self.subTest(changes=changes),
-                patch("src.hub.photos.drive.verify_folder"),
-                patch.object(drive, "request_json", return_value={**self.original, **changes}) as remote,
-            ):
-                self.assertEqual(self.move().status_code, 409)
-                self.assertEqual(remote.await_count, 1)
-
-    def test_move_rejects_bad_tickets_and_origin(self):
-        for bad in [
-            self.ticket + "x",
-            auth.sign_token({**self.data, "sub": "other"}, CONFIG, "move", 900),
-            auth.sign_token(self.data, CONFIG, "move", -1),
-            auth.sign_token(self.data, CONFIG, "upload", 900),
-        ]:
-            with patch("src.hub.photos.drive.request_json") as remote:
-                self.assertEqual(
-                    self.client.post("/api/uploads/move", json={"receipt": bad}).status_code, 403
-                )
-                remote.assert_not_awaited()
-        with patch("src.hub.photos.drive.request_json") as remote:
-            self.assertEqual(
-                self.move(Origin="https://wrong.example").status_code,
-                403,
-            )
-            remote.assert_not_awaited()
-
-    def test_move_rejects_folders_outside_archive(self):
-        with (
-            patch(
-                "src.hub.photos.drive.verify_folder",
-                side_effect=HTTPException(409, "Moved outside root"),
-            ),
-            patch("src.hub.photos.drive.request_json") as remote,
-        ):
-            self.assertEqual(self.move().status_code, 409)
-            remote.assert_not_awaited()
-
-    def test_unconfirmed_move_is_not_recorded(self):
-        for changes in ({"sha256Checksum": "b" * 64}, {"appProperties": {}}, {"parents": ["other"]}):
-            with (
-                self.subTest(changes=changes),
-                patch.object(drive, "verify_folder"),
-                patch.object(drive, "request_json", side_effect=[self.original, {**self.moved, **changes}]),
-            ):
-                response = self.move()
-                self.assertEqual(response.status_code, 409)
-                self.assertIsNone(self.db.execute("SELECT 1 FROM photo_activity").fetchone())

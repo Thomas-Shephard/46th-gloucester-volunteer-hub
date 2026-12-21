@@ -24,7 +24,9 @@ class UploadIndexTests(IndexTestCase):
         self.assertEqual(urls[current], "https://example.test")
 
         await idx.confirm_upload(self.request, ROOT, "hash", "file", expired, 10, "folder")
-        self.assertEqual(self.db.execute("SELECT token FROM photo_activity").fetchone()[0], expired)
+        self.assertEqual(
+            self.db.execute("SELECT upload_token FROM photos WHERE file_id = 'file'").fetchone()[0], expired
+        )
         remaining = self.db.execute("SELECT token FROM upload_attempts")
         self.assertEqual([row["token"] for row in remaining], [other])
         with self.assertRaises(HTTPException) as error:
@@ -52,19 +54,21 @@ class UploadIndexTests(IndexTestCase):
         self.assertTrue(await idx.reserve_photo(self.request, ROOT, "full", "third", "c"))
         self.assertIsNone(await idx.reserve_photo(self.request, ROOT, "compressed", "fourth", "d", "full"))
 
-    async def test_failed_audit_write_preserves_reservation_for_retry(self):
+    async def test_failed_caption_scheduling_rolls_back_verification(self):
         await idx.reserve_photo(self.request, ROOT, "hash", "file", "owner", size=10)
         token = await self.begin_upload("file")
+        self.db.execute("UPDATE upload_attempts SET pending_name = 'Camp.jpg'")
         self.db.execute("""
-            CREATE TRIGGER fail_audit BEFORE INSERT ON photo_activity
-            BEGIN SELECT RAISE(ABORT, 'audit failure'); END
+            CREATE TRIGGER fail_caption BEFORE INSERT ON caption_jobs
+            BEGIN SELECT RAISE(ABORT, 'caption failure'); END
         """)
         with self.assertRaises(sqlite3.IntegrityError):
             await idx.confirm_upload(self.request, ROOT, "hash", "file", token, 10, "folder")
-        self.assertEqual(self.db.execute("SELECT reservation_owner FROM photos").fetchone()[0], "owner")
-        self.db.execute("DROP TRIGGER fail_audit")
+        row = self.db.execute("SELECT reservation_owner, uploader_email FROM photos").fetchone()
+        self.assertEqual(tuple(row), ("owner", None))
+        self.db.execute("DROP TRIGGER fail_caption")
         await idx.confirm_upload(self.request, ROOT, "hash", "file", token, 10, "folder")
-        self.assertEqual(self.db.execute("SELECT token FROM photo_activity").fetchone()[0], token)
+        self.assertEqual(self.db.execute("SELECT name FROM caption_jobs").fetchone()[0], "Camp.jpg")
 
     async def test_confirmation_restores_the_winning_original_when_stored_bytes_match(self):
         await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", 10)
