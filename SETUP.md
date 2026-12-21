@@ -46,6 +46,10 @@ Edit [group.py](src/hub/group.py) to add or reorder links.
 
 See [.env.example](.env.example) for the optional links. For the photo archive, use the shared drive ID.
 
+## Scoutworks events
+
+Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
+
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
