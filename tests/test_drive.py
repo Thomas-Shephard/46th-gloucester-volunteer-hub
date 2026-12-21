@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import Request
 from helpers import CONFIG, ENV, hub_client, sign_in
 
-from src.hub import auth, drive
+from src.hub import auth, catchup, drive
 from src.hub import upload_index as idx
 from src.hub.config import LOCAL
 from src.hub.group import group
@@ -25,9 +25,9 @@ async def sqlite_query(request, sql, *args):
     return dict(row) if row else None
 
 
-def album_ticket(folder="folder", *, sub="leader"):
+def album_ticket(folder="folder", *, sub="leader", first=1):
     return auth.sign_token(
-        {"sub": sub, "root": ROOT, "folder": folder, "prefix": "Camp", "first": 1, "count": 1},
+        {"sub": sub, "root": ROOT, "folder": folder, "prefix": "Camp", "first": first, "count": 1},
         CONFIG,
         "album",
         600,
@@ -438,6 +438,111 @@ class DriveTests(unittest.TestCase):
                 response = self.client.post("/api/uploads/start", json=payload)
                 self.assertEqual(response.status_code, 422)
             remote.assert_not_awaited()
+
+    def test_verified_upload_queues_once_and_duplicate_never_calls_ai(self):
+        album = album_ticket(first=7)
+        body = {
+            "album": album,
+            "index": 0,
+            "photo": {"name": "a.jpg", "size": 10},
+            "sha256": "a" * 64,
+            "preview": "preview",
+        }
+        self.enterContext(patch("src.hub.drive.verify_folder"))
+        self.env.CLOUDFLARE_ACCOUNT_ID = "a" * 32
+        self.env.CLOUDFLARE_AI_TOKEN = "secret"
+        ai = self.enterContext(
+            patch("src.hub.captions.suggest", side_effect=auth.HTTPException(429, "limit"))
+        )
+        with (
+            patch("src.hub.drive.new_id", return_value="file"),
+            patch(
+                "src.hub.drive.start_resumable_upload",
+                return_value="https://www.googleapis.com/upload/drive/v3/files",
+            ) as remote,
+        ):
+            result = self.client.post("/api/uploads/start", json=body).json()
+            self.assertTrue(result["pending_caption"])
+            meta = remote.await_args_list[-1].args[1]
+
+        def queued():
+            return self.db.execute("SELECT * FROM caption_jobs").fetchall()
+
+        self.assertFalse(queued())
+        file = {
+            **meta,
+            "size": "10",
+            "sha256Checksum": "a" * 64,
+            "thumbnailLink": "https://lh3.googleusercontent.com/abc",
+        }
+        with patch("src.hub.drive.request_json", return_value=file):
+            for _ in range(2):
+                self.assertTrue(
+                    self.client.post("/api/uploads/complete", json={"receipt": result["receipt"]}).json()[
+                        "verified"
+                    ]
+                )
+            self.assertEqual(len(queued()), 1)
+            self.assertEqual(queued()[0]["name"], "Camp_007.jpg")
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(queued()[0]["failures"], 0)
+            self.db.execute("UPDATE indexed_roots SET captions_paused_until = NULL")
+            self.assertTrue(self.client.post("/api/uploads/start", json=body).json()["duplicate"])
+            ai.assert_awaited_once()
+        ai.side_effect = None
+        ai.return_value = "building stick shelters"
+        with (
+            patch("src.hub.catchup.thumbnail", return_value=b"jpeg"),
+            patch(
+                "src.hub.drive.request_json",
+                side_effect=[
+                    file,
+                    file,
+                    {"id": "file", "name": "Camp_007_building-stick-shelters.jpg"},
+                ],
+            ) as remote,
+        ):
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(
+                remote.await_args_list[-1].args[2:],
+                ("PATCH", {"name": "Camp_007_building-stick-shelters.jpg"}),
+            )
+            self.assertFalse(queued())
+            self.assertEqual(self.db.execute("SELECT count(*) FROM photo_activity").fetchone()[0], 1)
+
+    def test_catchup_skips_changed_photos_and_retries_missing_thumbnail(self):
+        self.db.execute(
+            "INSERT INTO photos (root_id, file_id, sha256) VALUES (?, ?, ?)", (ROOT, "file", "abc")
+        )
+        self.db.execute(
+            "INSERT INTO caption_jobs (root_id, file_id, sha256, name) VALUES (?,?,?,?)",
+            (ROOT, "file", "abc", "Camp_001.jpg"),
+        )
+        file = {"id": "file", "name": "Camp_001.jpg", "sha256Checksum": "abc", "parents": [ROOT]}
+        self.env.CLOUDFLARE_ACCOUNT_ID = "a" * 32
+        self.env.CLOUDFLARE_AI_TOKEN = "secret"
+        with (
+            patch("src.hub.drive.request_json", return_value=file) as remote,
+            patch(
+                "src.hub.catchup.thumbnail",
+                side_effect=[OSError("timeout"), auth.HTTPException(502, "waiting")],
+            ) as thumb,
+        ):
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(
+                self.db.execute("SELECT failures, due_at > unixepoch() FROM caption_jobs").fetchone()[:],
+                (1, 1),
+            )
+            asyncio.run(catchup.run_one(self.request))
+            self.db.execute("UPDATE caption_jobs SET due_at = 0")
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(self.db.execute("SELECT failures FROM caption_jobs").fetchone()[0], 2)
+            self.db.execute("UPDATE caption_jobs SET due_at = 0")
+            file["name"] = "Changed by admin.jpg"
+            asyncio.run(catchup.run_one(self.request))
+            self.assertEqual(thumb.await_count, 2)
+            self.assertEqual(remote.await_count, 3)
+            self.assertFalse(self.db.execute("SELECT * FROM caption_jobs").fetchall())
 
     def test_completion_requires_matching_size_hash_and_parent(self):
         asyncio.run(idx.reserve_photo(self.request, ROOT, "a" * 64, "file", "owner", size=10))

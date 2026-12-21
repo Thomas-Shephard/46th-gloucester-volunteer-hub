@@ -88,6 +88,7 @@ class StartUpload(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     original_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     index: int = Field(ge=0, lt=MAX_FILES, strict=True)
+    preview: str | None = Field(default=None, max_length=200000)
 
 
 def ordered_sections(names: set[str]) -> list[str]:

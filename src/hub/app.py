@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, FastAPI, Request
 from pydantic import AnyHttpUrl, ValidationError
 
-from . import auth, drive, scoutworks, uploads
+from . import auth, captions, drive, scoutworks, uploads
 from .config import binding
 from .group import group, volunteer_links
 
@@ -50,9 +50,11 @@ async def hub_links(request: Request):
 async def config(request: Request):
     session = auth.load_session(request)
     request.state.session = session
+    uploads_enabled = drive.enabled(request)
     return {
         "name": group.name,
-        "uploads_enabled": drive.enabled(request),
+        "uploads_enabled": uploads_enabled,
+        "captions_enabled": uploads_enabled and all(captions.settings(request)),
         "user": session.user,
         "requires_reauthentication": session.requires_reauthentication,
         "album_sections": [*group.album_sections, "Whole Group"],

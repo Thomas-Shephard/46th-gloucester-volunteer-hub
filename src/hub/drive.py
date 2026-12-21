@@ -8,7 +8,7 @@ from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
 
-from . import auth, google, http, upload_index
+from . import auth, captions, google, http, upload_index
 from .config import binding
 
 API = "https://www.googleapis.com/drive/v3/"
@@ -439,7 +439,10 @@ async def start_file(request, body):
     if existing:
         return await duplicate_photo(request, config, album_data, existing, target)
 
-    name = upload_name(album_data, photo.name, body.index, "")
+    automatic = all(captions.settings(request))
+    caption = await captions.describe(request, root_id, body.preview) if automatic and body.preview else None
+    pending = automatic and not caption
+    name = upload_name(album_data, photo.name, body.index, caption or "")
     mime = MIMES[os.path.splitext(photo.name)[1].lower()]
     token = secrets.token_hex(16)
     location = await start_resumable_upload(
@@ -455,7 +458,15 @@ async def start_file(request, body):
         config.app_origin,
     )
     await upload_index.record_attempt(
-        request, token, root_id, file_id, album_data["folder"], location, RECOVERY_SECONDS, "", owner
+        request,
+        token,
+        root_id,
+        file_id,
+        album_data["folder"],
+        location,
+        RECOVERY_SECONDS,
+        name if pending else "",
+        owner,
     )
     receipt = auth.sign_token(
         {
@@ -473,7 +484,7 @@ async def start_file(request, body):
         "upload",
         RECOVERY_SECONDS,
     )
-    return {"url": location, "receipt": receipt, "mime": mime, "name": name, "pending_caption": False}
+    return {"url": location, "receipt": receipt, "mime": mime, "name": name, "pending_caption": pending}
 
 
 def matches_receipt(file, data):

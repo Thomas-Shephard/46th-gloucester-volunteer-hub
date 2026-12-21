@@ -60,6 +60,12 @@ Set `founding_year` and order `album_sections` in `group.py`. Omit Whole Group.
 
 Uploads require an initialised Drive index for the selected root.
 
+### Captions
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_AI_TOKEN` to caption previews. The Worker retries one file per minute. Quota error 3036 pauses retries until midnight UTC.
+
+To trigger a local retry, run `curl.exe http://127.0.0.1:8787/cdn-cgi/local/scheduled`. This can rename a real Drive file.
+
 <details>
 <summary>Upload permissions, recovery and audit history</summary>
 
