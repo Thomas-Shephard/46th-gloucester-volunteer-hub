@@ -4,7 +4,7 @@ from pydantic import AnyHttpUrl, ValidationError
 from . import auth, scoutworks
 from .config import binding
 from .group import group, volunteer_links
-from .photos import drive, routes, transfers
+from .photos import drive, routes, uploads
 
 app = FastAPI(openapi_url=None)
 public = APIRouter(prefix="/api")
@@ -53,14 +53,14 @@ async def config(request: Request):
     request.state.session = session
     return {
         "name": group.name,
-        "uploads_enabled": transfers.enabled(request),
+        "uploads_enabled": uploads.enabled(request),
         "user": session.user,
         "requires_reauthentication": session.requires_reauthentication,
         "album_sections": [*group.album_sections, "Whole Group"],
         "founding_year": group.founding_year,
         "max_files": routes.MAX_FILES,
         "max_file_bytes": routes.MAX_FILE_BYTES,
-        "extensions": sorted(transfers.MIMES),
+        "extensions": sorted(uploads.MIMES),
     }
 
 

@@ -7,7 +7,7 @@ from upload_helpers import ROOT, IndexTestCase, UploadTestCase, album_ticket
 
 from src.hub import auth
 from src.hub.group import group
-from src.hub.photos import drive, transfers
+from src.hub.photos import drive, uploads
 from src.hub.photos import upload_index as idx
 
 ALBUM = {"root": ROOT, "folder": "folder"}
@@ -70,7 +70,7 @@ class UploadAccessTests(UploadTestCase):
             with (
                 patch("src.hub.photos.drive.verify_folder"),
                 patch(
-                    "src.hub.photos.transfers.find_or_reserve_photo",
+                    "src.hub.photos.uploads.find_or_reserve_photo",
                     return_value=({"verified": True, "duplicate": True}, None),
                 ),
             ):
@@ -109,9 +109,9 @@ class UploadAccessTests(UploadTestCase):
 class FilenameTests(unittest.TestCase):
     def test_filename_uses_album_number_and_safe_caption(self):
         data = {"prefix": "2026-10-16_Camp", "first": 12}
-        self.assertEqual(transfers.upload_name(data, "IMG.PNG", 1, ""), "2026-10-16_Camp_013.png")
+        self.assertEqual(uploads.upload_name(data, "IMG.PNG", 1, ""), "2026-10-16_Camp_013.png")
         self.assertEqual(
-            transfers.upload_name(data, "IMG.PNG", 0, "../Trees / & tents"),
+            uploads.upload_name(data, "IMG.PNG", 0, "../Trees / & tents"),
             "2026-10-16_Camp_012_trees-tents.png",
         )
 
@@ -140,7 +140,7 @@ class IndexedPhotoTests(IndexTestCase):
                 patch("src.hub.photos.drive.request_json", return_value={**good, **changes}),
                 self.assertRaises(HTTPException),
             ):
-                await transfers.find_or_reserve_photo(self.request, ALBUM, "a" * 64, 10, "owner")
+                await uploads.find_or_reserve_photo(self.request, ALBUM, "a" * 64, 10, "owner")
 
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
         await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
@@ -162,9 +162,9 @@ class IndexedPhotoTests(IndexTestCase):
             for changes in ({"size": "8"}, {"sha256Checksum": "second"}, {"parents": ["other"]}):
                 remote.return_value = {**file, **changes}
                 with self.subTest(changes=changes), self.assertRaises(HTTPException):
-                    await transfers.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
+                    await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
             remote.return_value = file
-            result = await transfers.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
+            result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
             self.assertTrue(result[0]["duplicate"])
         with self.assertRaises(HTTPException):
             await idx.confirm_upload(self.request, ROOT, "second", "file", second, 8, "folder")
@@ -174,7 +174,7 @@ class IndexedPhotoTests(IndexTestCase):
         self.assertEqual(tuple(row), ("first", "original", 10, token))
 
 
-class TransferTests(UploadTestCase):
+class UploadWorkflowTests(UploadTestCase):
     def start_upload(self):
         body = upload_body(album_ticket())
         self.enterContext(patch.object(drive, "verify_folder"))
@@ -274,10 +274,10 @@ class TransferTests(UploadTestCase):
         sign_in(self.client, internal=False)
         self.assertEqual(recover().status_code, 403)
         self.assertEqual(
-            recover(access=transfers.upload_access(CONFIG, "another batch", "leader")).status_code, 403
+            recover(access=uploads.upload_access(CONFIG, "another batch", "leader")).status_code, 403
         )
         self.assertEqual(
-            recover(access=transfers.upload_access(CONFIG, body["album"], "leader")).json(), expected
+            recover(access=uploads.upload_access(CONFIG, body["album"], "leader")).json(), expected
         )
         sign_in(self.client)
         self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = "other-root"
