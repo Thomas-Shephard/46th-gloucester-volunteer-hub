@@ -23,6 +23,7 @@ uv run --locked ruff format --check
 uv run --locked ty check
 uv run --locked playwright install --only-shell chromium
 uv run --locked python -m unittest discover -s tests
+node --test tests/*.test.cjs
 uv run --locked pywrangler sync
 node --test tests/*.integration.cjs
 ```
@@ -55,12 +56,20 @@ Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
 
 Use a fresh `UPLOADS` D1 database. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID for both the Photo archive link and uploads. The service account needs write access. Use a test folder locally or leave it blank to hide the link and disable uploads.
 
+Set `founding_year` and order `album_sections` in `group.py`. Omit Whole Group.
+
 Uploads require an initialised Drive index for the selected root.
 
 <details>
 <summary>Upload permissions, recovery and audit history</summary>
 
 The Hub checks external volunteers' membership when they start or resume a batch or move a photo. Upload access lasts 30 minutes. Recovery links expire after seven days. The next batch clears expired URLs. D1 retains the uploader's email and attempt details until verification, then records the upload and clears all attempts for that file. Restrict access to D1 and its backups.
+
+Shared links require sign-in. Upload up to 200 photos (25 MiB each). Moving a duplicate moves it for everyone.
+
+To resume within seven days, use the same browser, account and originals. The browser saves signed receipts and file details. Restart the batch if the browser cannot reproduce identical bytes.
+
+The browser compresses large JPEGs for savings of at least 15%. It removes GPS, owner names and serial numbers but can retain dates, camera details and copyright. Check images and retained text for identifying information. Other clients can bypass filtering.
 
 To look up an upload or move, replace `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and `DRIVE_FILE_ID` below.
 

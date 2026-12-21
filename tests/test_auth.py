@@ -340,11 +340,11 @@ class AuthTests(unittest.TestCase):
                 self.assertIsNone(config.json()["user"])
                 self.assertNotIn("set-cookie", config.headers)
 
-                query = self.start_login(renew=True)
+                query = self.start_login(renew=True, photos=True)
                 self.assertEqual(query["prompt"], ["none"])
                 self.assertEqual(query["login_hint"], ["user-1"])
                 response = self.complete_login(query, sub=subject)
-                self.assertEqual(response.headers["location"], "/")
+                self.assertEqual(response.headers["location"], "/photos/" if expected == 200 else "/")
                 self.assertEqual(self.client.get(PROTECTED_URL).status_code, expected)
                 self.assertFalse(self.client.get("/api/config").json()["requires_reauthentication"])
 
@@ -394,3 +394,19 @@ class AuthTests(unittest.TestCase):
                 response = hub_client(SimpleNamespace(**env)).get("/api/config")
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.json(), {"detail": "Sign-in configuration is incomplete."})
+
+    def test_photo_links_only_redirect_to_the_uploader(self):
+        album = "a" * 32
+        for params, target in [
+            ({}, "/photos/"),
+            ({"album": album}, "/photos/?album=" + album),
+            (
+                {"year": "2024", "event": "abc&next=//example.org"},
+                "/photos/?event=abc%26next%3D%2F%2Fexample.org&year=2024",
+            ),
+        ]:
+            with self.subTest(params=params):
+                query = self.start_login(photos=True, **params)
+                self.assertNotIn("album", query)
+                self.assertNotIn("event", query)
+                self.assertEqual(self.complete_login(query).headers["location"], target)

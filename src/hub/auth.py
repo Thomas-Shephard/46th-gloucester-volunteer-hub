@@ -131,7 +131,14 @@ def check_origin(request: Request, config: AuthSettings) -> None:
 
 
 @router.get("/login")
-async def login(request: Request, renew: bool = False) -> RedirectResponse:
+async def login(
+    request: Request,
+    renew: bool = False,
+    photos: bool = False,
+    album: str = "",
+    event: str = "",
+    year: str = "",
+) -> RedirectResponse:
     config = settings(request)
     previous = read_signed_cookie(request, config, "session") if renew else None
     if renew and not previous:
@@ -153,6 +160,13 @@ async def login(request: Request, renew: bool = False) -> RedirectResponse:
         "code_challenge": base64url_encode(challenge).decode("ascii"),
         "code_challenge_method": "S256",
     }
+    if photos:
+        target = "/photos/"
+        if len(album) == 32 and all(c in "0123456789abcdef" for c in album):
+            target += "?album=" + album
+        elif 0 < len(event) <= 100 and len(year) == 4 and year.isdecimal():
+            target += "?" + urlencode({"event": event, "year": year})
+        flow["target"] = target
     if previous:
         flow["sub"] = previous["sub"]
         params.update(prompt="none", login_hint=previous["sub"])
@@ -222,7 +236,7 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
         "internal": internal,
         "checked": int(time.time()),
     }
-    response = finish_login(config, "/")
+    response = finish_login(config, flow.get("target", "/"))
     set_signed_cookie(response, config, "session", session)
     return response
 

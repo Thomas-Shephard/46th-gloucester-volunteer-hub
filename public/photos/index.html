@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1979b5">
+  <meta name="description" content="Upload photos to a Scout group event or album.">
+  <title>Upload photos</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/photos/photo-copy.js" defer></script>
+  <script src="/photos/upload.js" defer></script>
+  <script src="/photos/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <main id="main">
+    <div id="workspace" hidden>
+      <header class="page-links">
+        <a href="/"><span aria-hidden="true">←</span> Volunteer Hub</a>
+        <button id="sign-out" type="button">Sign out</button>
+      </header>
+      <h1>Upload photos</h1>
+      <p class="notice" id="notice" hidden></p>
+      <details id="saved-batches" hidden><summary>Saved uploads</summary><div id="saved-list"></div></details>
+      <section id="recovery-panel" class="recovery" hidden aria-label="Resume upload">
+        <h2>Continue your upload</h2>
+        <p id="recovery-status" role="status"></p>
+        <label>Choose the original photos again<input id="reselect" type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif" multiple></label>
+        <button id="forget" class="text-button" type="button">Start a different upload</button>
+      </section>
+      <section aria-label="Photo destination">
+        <div id="destination-summary" hidden>
+          <div>
+            <h2 id="destination-title"></h2>
+            <span class="muted" id="destination-details"></span>
+          </div>
+          <button type="button" class="text-button" id="change-destination" aria-controls="destination-chooser">Change</button>
+        </div>
+        <div id="destination-chooser">
+          <h2>Choose an event or album</h2>
+          <div class="album-switch" role="group" aria-label="Photo destination">
+            <label><input id="choose-existing" type="radio" name="album-mode" checked>Existing event</label>
+            <label><input id="choose-new" type="radio" name="album-mode">New album</label>
+          </div>
+          <div id="existing-event-panel">
+          <div class="event-filters">
+            <label>Month<select id="event-month"><option value="">All months</option><option value="01">January</option><option value="02">February</option><option value="03">March</option><option value="04">April</option><option value="05">May</option><option value="06">June</option><option value="07">July</option><option value="08">August</option><option value="09">September</option><option value="10">October</option><option value="11">November</option><option value="12">December</option></select></label>
+            <label>Year<input id="event-year" type="number"></label>
+            <label class="search">Search events<input id="search" type="search" placeholder="Event name or section" autocomplete="off"></label>
+          </div>
+          <div id="events" class="events" role="radiogroup" aria-label="Event"></div>
+          <p id="events-status" class="muted" role="status"></p>
+          </div>
+          <div id="new-album-panel" hidden>
+            <p class="muted">Use this only for activities that aren't on Scoutworks.</p>
+            <label>Album name<input id="album-name" type="text" maxlength="120" placeholder="e.g. Summer camp" aria-describedby="album-name-hint" required></label>
+            <small id="album-name-hint">Describe the activity in a few words. Leave out people's names, sections and dates.</small>
+            <fieldset id="album-sections"><legend>Sections</legend></fieldset>
+            <label id="start-field">Start date<input id="album-date" type="date" required aria-describedby="album-date-hint">
+              <small id="album-date-hint">For a camp or trip, use the first day for all the photos.</small>
+            </label>
+            <label id="year-field" hidden>Year<select id="album-year" required disabled></select></label>
+            <label class="year-only"><input id="year-only" type="checkbox">I only know the year</label>
+            <p id="album-error" role="status"></p>
+          </div>
+          <div id="album-matches" role="status" hidden></div>
+          <div id="upload-links" hidden>
+            <button id="share-upload" class="text-button" type="button">Share upload link</button>
+            <span id="link-status" role="status"></span>
+          </div>
+        </div>
+        <p id="event-warning" class="muted" role="status" hidden>Uploads open when the event starts.</p>
+      </section>
+      <section aria-labelledby="photos-heading">
+        <h2 id="photos-heading">Add photos</h2>
+        <label id="dropzone" class="dropzone">
+          <input id="files" type="file" accept=".jpg,.jpeg,.png,.webp,.heic,.heif" multiple aria-label="Choose photos">
+          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <span><strong>Choose photos</strong> <span class="drop-hint">or drop them here</span></span>
+        </label>
+        <div id="file-heading" class="file-heading" hidden><p id="file-count"></p><button type="button" id="clear" class="text-button">Clear selection</button></div>
+        <div id="overall-progress" hidden>
+          <label id="progress-label" for="progress-bar">Upload progress</label>
+          <progress id="progress-bar" max="100" value="0" aria-describedby="progress-label"></progress>
+        </div>
+        <div id="file-list" class="file-list"></div>
+        <div id="feedback" class="upload-feedback" role="status" aria-live="polite"></div>
+        <div class="actions"><button id="upload" class="primary" type="button" hidden disabled>Upload photos</button><a id="album-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open album in Drive</a></div>
+        <dialog id="photo-viewer" aria-label="Photo preview">
+          <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+          <img id="full-photo" alt="">
+        </dialog>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
