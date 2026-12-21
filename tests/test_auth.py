@@ -257,6 +257,15 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.get(PROTECTED_URL).status_code, 200)
 
+    def test_protected_writes_require_origin_before_renewal(self):
+        sign_in(self.client, lifetime=auth.SESSION_AGE - auth.RENEWAL_INTERVAL)
+        for headers in ({}, {"Origin": "https://attacker.example"}):
+            with self.subTest(headers=headers):
+                response = self.client.post("/api/uploads/batch", headers=headers, json={})
+                self.assertEqual(response.status_code, 403)
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_logout_clears_session_and_pending_login(self):
         sign_in(self.client)
         self.start_login()

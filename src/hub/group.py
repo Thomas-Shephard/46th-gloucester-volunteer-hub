@@ -6,6 +6,7 @@ class Group(BaseModel):
     domain: str
     volunteers_group: str
     founding_year: int
+    album_sections: tuple[str, ...] = Field(min_length=1)
 
     @property
     def production_origin(self) -> str:
@@ -21,6 +22,7 @@ group = Group(
     domain="46thgloucester.org.uk",
     volunteers_group="volunteers@46thgloucester.org.uk",
     founding_year=1953,
+    album_sections=("Squirrels", "Beavers", "Cubs", "Scouts", "Explorers", "Network", "Band", "Volunteers"),
 )
 
 
