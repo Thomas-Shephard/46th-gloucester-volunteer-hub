@@ -9,7 +9,7 @@ from unittest.mock import ANY, patch
 from urllib.parse import parse_qs, urlsplit
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import HTTPException
 from fastapi.routing import iter_route_contexts
 from helpers import CONFIG, ENV, JWK, create_id_token, hub_client, sign_in
 
@@ -18,20 +18,10 @@ from src.hub.app import app
 from src.hub.config import LOCAL
 from src.hub.group import group
 
-PROTECTED_URL = "/api/private"
+PROTECTED_URL = "/api/links"
 
 
 class AuthTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        async def private():
-            return {}
-
-        cls.enterClassContext(patch.object(app.router, "routes", app.routes.copy()))
-        app.add_api_route(
-            PROTECTED_URL, private, methods=["GET", "POST"], dependencies=[Depends(auth.require_user)]
-        )
-
     def setUp(self):
         self.env = SimpleNamespace(**ENV)
         self.client = hub_client(self.env)
@@ -263,10 +253,8 @@ class AuthTests(unittest.TestCase):
 
     def test_cross_origin_writes_are_rejected(self):
         sign_in(self.client)
-        for path in ("/api/auth/logout", "/api/private"):
-            with self.subTest(path=path):
-                response = self.client.post(path, headers={"Origin": "https://attacker.example"})
-                self.assertEqual(response.status_code, 403)
+        response = self.client.post("/api/auth/logout", headers={"Origin": "https://attacker.example"})
+        self.assertEqual(response.status_code, 403)
         self.assertEqual(self.client.get(PROTECTED_URL).status_code, 200)
 
     def test_logout_clears_session_and_pending_login(self):

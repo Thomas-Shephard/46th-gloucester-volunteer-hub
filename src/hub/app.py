@@ -1,13 +1,27 @@
-from fastapi import APIRouter, Depends, FastAPI, Request
-from pydantic import AnyHttpUrl, ValidationError
+from datetime import datetime
+from typing import Annotated
 
-from . import auth
+from fastapi import APIRouter, Depends, FastAPI, Request
+from pydantic import AfterValidator, AnyHttpUrl, ValidationError
+
+from . import auth, scoutworks
 from .config import binding
 from .group import group, volunteer_links
+from .scoutworks import LONDON
 
 app = FastAPI(openapi_url=None)
 public = APIRouter(prefix="/api")
 protected = APIRouter(prefix="/api", dependencies=[Depends(auth.require_user)])
+
+
+def validate_event_year(year: int) -> int:
+    current_year = datetime.now(LONDON).year
+    if not group.founding_year <= year <= current_year:
+        raise ValueError(f"Choose a year between {group.founding_year} and {current_year}.")
+    return year
+
+
+EventYear = Annotated[int, AfterValidator(validate_event_year)]
 
 
 @app.middleware("http")
@@ -55,6 +69,11 @@ async def config(request: Request):
         "user": session.user,
         "requires_reauthentication": session.requires_reauthentication,
     }
+
+
+@protected.get("/events")
+async def events(request: Request, year: EventYear):
+    return {"events": await scoutworks.events_for(year, request)}
 
 
 app.include_router(auth.router)
