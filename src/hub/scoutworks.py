@@ -1,14 +1,15 @@
 import time
 from datetime import datetime
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, ValidationError
 
 from . import http
 from .config import binding
+from .group import group
 
 LONDON = ZoneInfo("Europe/London")
 MAX_PAGES = 20
@@ -16,6 +17,16 @@ CACHE_SECONDS = 300
 CACHE_SIZE = 4
 LOAD_ERROR = "Scoutworks events couldn't load. Please try again later."
 ACCESS_ERROR = "Scoutworks events are unavailable. Please contact a group admin."
+
+
+def validate_event_year(year: int) -> int:
+    current_year = datetime.now(LONDON).year
+    if not group.founding_year <= year <= current_year:
+        raise ValueError(f"Choose a year between {group.founding_year} and {current_year}.")
+    return year
+
+
+EventYear = Annotated[int, AfterValidator(validate_event_year)]
 
 
 class Section(BaseModel):

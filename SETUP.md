@@ -11,6 +11,7 @@ Install Python 3.13, uv and Node.js 24.
 ```sh
 uv sync --locked
 npm install --no-save --package-lock=false wrangler@4.173.1
+npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```
 
@@ -49,6 +50,34 @@ See [.env.example](.env.example) for the optional links. For the photo archive, 
 ## Scoutworks events
 
 Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
+
+## Drive uploads
+
+Use a fresh `UPLOADS` D1 database. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID for both the Photo archive link and uploads. The service account needs write access. Use a test folder locally or leave it blank to hide the link and disable uploads.
+
+Uploads require an initialised Drive index for the selected root.
+
+<details>
+<summary>Upload permissions, recovery and audit history</summary>
+
+The Hub checks external volunteers' membership when they start or resume a batch or move a photo. Upload access lasts 30 minutes. Recovery links expire after seven days. The next batch clears expired URLs. D1 retains the uploader's email and attempt details until verification, then records the upload and clears all attempts for that file. Restrict access to D1 and its backups.
+
+To look up an upload or move, replace `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and `DRIVE_FILE_ID` below.
+
+```sql
+SELECT datetime(a.recorded_at, 'unixepoch') AS verified_utc, a.email,
+       a.previous_album_id, a.album_id, p.sha256
+FROM photo_activity a
+JOIN photos p ON p.root_id = a.root_id AND p.file_id = a.file_id
+WHERE a.root_id = 'GOOGLE_DRIVE_PHOTO_ARCHIVE_ID' AND a.file_id = 'DRIVE_FILE_ID'
+ORDER BY a.recorded_at, a.rowid;
+```
+
+A blank source album means an upload. Timestamps record verification. Imports and direct Drive changes have no history here. Retry unconfirmed operations after a lost response.
+
+Confirmed email history has no automatic expiry. Pending emails are removed on confirmation or during a later batch after seven days.
+
+</details>
 
 ## Production
 

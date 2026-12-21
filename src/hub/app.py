@@ -1,27 +1,13 @@
-from datetime import datetime
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, FastAPI, Request
-from pydantic import AfterValidator, AnyHttpUrl, ValidationError
+from pydantic import AnyHttpUrl, ValidationError
 
-from . import auth, scoutworks
+from . import auth, drive, scoutworks, uploads
 from .config import binding
 from .group import group, volunteer_links
-from .scoutworks import LONDON
 
 app = FastAPI(openapi_url=None)
 public = APIRouter(prefix="/api")
 protected = APIRouter(prefix="/api", dependencies=[Depends(auth.require_user)])
-
-
-def validate_event_year(year: int) -> int:
-    current_year = datetime.now(LONDON).year
-    if not group.founding_year <= year <= current_year:
-        raise ValueError(f"Choose a year between {group.founding_year} and {current_year}.")
-    return year
-
-
-EventYear = Annotated[int, AfterValidator(validate_event_year)]
 
 
 @app.middleware("http")
@@ -38,7 +24,7 @@ async def response_headers(request: Request, call_next):
 
 
 def archive_url(archive_id: str) -> str | None:
-    return "https://drive.google.com/drive/folders/" + archive_id if archive_id else None
+    return drive.FOLDER_URL + archive_id if archive_id else None
 
 
 def form_url(value: str) -> str | None:
@@ -66,16 +52,23 @@ async def config(request: Request):
     request.state.session = session
     return {
         "name": group.name,
+        "uploads_enabled": drive.enabled(request),
         "user": session.user,
         "requires_reauthentication": session.requires_reauthentication,
+        "album_sections": [*group.album_sections, "Whole Group"],
+        "founding_year": group.founding_year,
+        "max_files": uploads.MAX_FILES,
+        "max_file_bytes": uploads.MAX_FILE_BYTES,
+        "extensions": sorted(drive.MIMES),
     }
 
 
 @protected.get("/events")
-async def events(request: Request, year: EventYear):
+async def events(request: Request, year: scoutworks.EventYear):
     return {"events": await scoutworks.events_for(year, request)}
 
 
+protected.include_router(uploads.router)
 app.include_router(auth.router)
 app.include_router(public)
 app.include_router(protected)
