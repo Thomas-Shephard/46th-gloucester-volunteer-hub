@@ -1,0 +1,41 @@
+# Volunteer Hub setup
+
+## Run locally
+
+Install Python 3.13, uv and Node.js 24.
+
+1. Copy [.env.example](.env.example) to `.dev.vars`.
+2. Register `http://localhost:8787/api/auth/callback` in Google OAuth.
+3. Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and a random `SESSION_SECRET` (32+ characters). Keep the default `APP_ORIGIN`.
+
+```sh
+uv sync --locked
+npm install --no-save --package-lock=false wrangler@4.173.1
+uv run pywrangler dev
+```
+
+## Tests
+
+```sh
+uv run --locked python -m unittest discover -s tests
+uv run --locked pywrangler sync
+node --test tests/*.integration.cjs
+```
+
+## Access
+
+Set `name`, `domain` and `volunteers_group` in [group.py](src/hub/group.py).
+
+- All verified Workspace accounts in `domain` can sign in.
+- External volunteers must be active direct members of `volunteers_group`. Enable the Admin SDK and grant the service account Groups Reader.
+
+| Setting | Service account JSON |
+| --- | --- |
+| `GOOGLE_SERVICE_ACCOUNT_EMAIL` | `client_email` |
+| `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | `private_key` |
+
+Sessions renew for 90 days. Google access is rechecked daily, so removal can take 24 hours. Changing the domain or group ends existing sessions.
+
+## Production
+
+Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.

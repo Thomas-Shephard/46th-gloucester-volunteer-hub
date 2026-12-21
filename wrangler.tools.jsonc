@@ -1,0 +1,5 @@
+{
+  "secrets": { "required": [] },
+  "compatibility_date": "2026-10-11",
+  "compatibility_flags": ["python_workers"]
+}
