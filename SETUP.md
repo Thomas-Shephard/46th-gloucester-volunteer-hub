@@ -11,6 +11,7 @@ Install Python 3.13, uv and Node.js 24.
 ```sh
 uv sync --locked
 npm install --no-save --package-lock=false wrangler@4.173.1
+npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```
 
@@ -44,11 +45,19 @@ Sessions renew for 90 days. Google access is rechecked daily, so removal can tak
 
 Edit [group.py](src/hub/group.py) to add or reorder links.
 
-See [.env.example](.env.example) for the optional links. For the photo archive, use the shared drive ID.
+See [.env.example](.env.example) for the optional links.
 
 ## Scoutworks events
 
 Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
+
+## Photo uploads
+
+Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID and grant the service account write access.
+
+Initialise the Drive index in the `UPLOADS` D1 database before uploading.
+
+Use a separate test folder for local development.
 
 ## Production
 

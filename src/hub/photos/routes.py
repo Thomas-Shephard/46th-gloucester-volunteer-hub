@@ -1,0 +1,288 @@
+import hashlib
+import re
+from datetime import date as CalendarDate
+from datetime import datetime
+from os.path import splitext
+from typing import Annotated
+
+from fastapi import APIRouter, Body, HTTPException, Request
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator, model_validator
+
+from .. import auth, scoutworks
+from ..config import binding
+from ..group import group
+from ..scoutworks import LONDON
+from . import drive, transfers, upload_index
+
+router = APIRouter()
+MAX_FILE_BYTES = 25 * 1024 * 1024
+MAX_FILES = 200
+INVALID_FOLDER_CHARS = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
+Ticket = Annotated[str, Body(embed=True, min_length=1, max_length=4096)]
+
+
+class Photo(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0, le=MAX_FILE_BYTES, strict=True)
+
+    @field_validator("name")
+    @classmethod
+    def photo_name(cls, value: str) -> str:
+        if any(ord(c) < 32 or c in "/\\" for c in value):
+            raise ValueError("Use a file name, not a path")
+        if splitext(value)[1].lower() not in transfers.MIMES:
+            raise ValueError("Choose JPEG, PNG, WebP, HEIC or HEIF photos")
+        return value
+
+
+class NewAlbum(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    sections: list[str] = Field(min_length=1)
+    year: int = Field(strict=True)
+    date: CalendarDate | None = None
+
+    @field_validator("sections")
+    @classmethod
+    def validate_sections(cls, names: list[str]) -> list[str]:
+        if names == ["Whole Group"]:
+            return names
+        sections = set(names)
+        if len(sections) != len(names) or not sections.issubset(group.album_sections):
+            raise ValueError("Choose one or more sections or Whole Group")
+        return ordered_sections(sections)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if INVALID_FOLDER_CHARS.search(value) or value.endswith("."):
+            raise ValueError("Use a name without path characters or a trailing full stop")
+        return value
+
+    @model_validator(mode="after")
+    def validate_date(self):
+        today = datetime.now(LONDON).date()
+        if not group.founding_year <= self.year <= today.year:
+            raise ValueError(f"Choose a year between {group.founding_year} and {today.year}")
+        if self.date and self.date.year != self.year:
+            raise ValueError("The album date and year must match")
+        if self.date and self.date > today:
+            raise ValueError("Choose a date that isn't in the future")
+        return self
+
+
+class UploadBatch(BaseModel):
+    event_id: str | None = Field(default=None, min_length=1, max_length=100)
+    album: NewAlbum | None = None
+    existing: str | None = Field(default=None, min_length=1, max_length=4096)
+    photos: list[Photo] = Field(min_length=1, max_length=MAX_FILES)
+
+    @model_validator(mode="after")
+    def destination_required(self):
+        if sum(value is not None for value in (self.event_id, self.album, self.existing)) != 1:
+            raise ValueError("Choose either an event or an album")
+        return self
+
+
+class StartUpload(BaseModel):
+    album: str = Field(min_length=1, max_length=4096)
+    photo: Photo
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    original_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    index: int = Field(ge=0, lt=MAX_FILES, strict=True)
+
+
+def ordered_sections(names: set[str]) -> list[str]:
+    if not names or "Whole Group" in names:
+        return ["Whole Group"]
+
+    ordered = [name for name in group.album_sections if name in names]
+    ordered.extend(sorted(names.difference(group.album_sections)))
+    return ordered
+
+
+def section_folder(names: list[str]) -> str:
+    if len(names) == 1:
+        return names[0]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def sanitise_folder_name(text: str) -> str:
+    cleaned = INVALID_FOLDER_CHARS.sub("-", text).lstrip(" .")
+    return cleaned[:120].rstrip(" .") or "Untitled"
+
+
+def filename_prefix(stamp: CalendarDate | int, title: str) -> str:
+    label = re.sub(r"\W+", "-", title).strip("-") or "Untitled"
+    return f"{stamp}_{label}"
+
+
+def event_destination(event: scoutworks.Event) -> tuple[list[str], str]:
+    day = event.startsAt.astimezone(LONDON).date()
+    sections = ordered_sections({section.name for section in event.sections})
+    title = sanitise_folder_name(event.title)
+    path = ["Photos", str(day.year), sanitise_folder_name(section_folder(sections)), f"{day} {title}"]
+    return path, filename_prefix(day, title)
+
+
+async def resolve_destination(
+    request: Request, batch: UploadBatch, event_year: int | None, root: str
+) -> tuple[str, str]:
+    if batch.existing:
+        _, existing = transfers.read_ticket(request, batch.existing, "album_match")
+    elif batch.album:
+        album = batch.album
+        label = f"{album.date} {album.name}" if album.date else album.name
+        path = ["Photos", str(album.year), section_folder(album.sections), label]
+        key = "manual:" + hashlib.sha256("\0".join(path).encode()).hexdigest()
+        prefix = filename_prefix(album.date or album.year, album.name)
+    else:
+        if event_year is None:
+            raise HTTPException(422, "Choose an event year.")
+        events = await scoutworks.events_for(event_year, request)
+        event = next((event for event in events if event.id == batch.event_id), None)
+        if event is None:
+            raise HTTPException(404, "That event is no longer available. Choose an event again.")
+        if event.startsAt > datetime.now(LONDON):
+            raise HTTPException(422, "This event hasn't started yet. You can upload photos once it begins.")
+        path, prefix = event_destination(event)
+        key = f"live:{event.id}"
+
+    await upload_index.prepare_batch(request, root)
+    if batch.existing:
+        folder = existing["folder"]
+        await drive.verify_folder(request, folder)
+        return folder, existing["prefix"]
+
+    folder = await drive.get_or_create_album(request, path[1:], key)
+    return folder, prefix
+
+
+@router.post("/album-links")
+async def share_album(album: NewAlbum, request: Request):
+    transfers.require(request)
+    await transfers.check_membership(request)
+    row = await upload_index.query(
+        request,
+        """
+        INSERT INTO album_links (root_id, album_json) VALUES (?, ?)
+        ON CONFLICT (root_id, album_json) DO UPDATE SET album_json = excluded.album_json RETURNING id
+    """,
+        binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID"),
+        album.model_dump_json(),
+    )
+    return {"id": row["id"]}
+
+
+@router.get("/album-links/{link_id}")
+async def shared_album(link_id: str, request: Request):
+    transfers.require(request)
+    row = await upload_index.query(
+        request,
+        "SELECT album_json FROM album_links WHERE root_id = ? AND id = ?",
+        binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID"),
+        link_id,
+    )
+    if not row:
+        raise HTTPException(404, "This album link is unavailable. Ask for a new link.")
+    try:
+        return NewAlbum.model_validate_json(row["album_json"])
+    except ValidationError:
+        raise HTTPException(410, "This album link is no longer valid. Ask for a new link.") from None
+
+
+@router.get("/album-matches")
+async def album_matches(request: Request, day: CalendarDate):
+    config, user = transfers.require(request)
+    now = datetime.now(LONDON)
+    if day.year < group.founding_year or day > now.date():
+        raise HTTPException(422, "Choose a valid start date.")
+
+    matches = {}
+    for event in await scoutworks.events_for(day.year, request):
+        if event.startsAt > now or event.startsAt.astimezone(LONDON).date() != day:
+            continue
+        path, _ = event_destination(event)
+        matches[f"live:{event.id}"] = {
+            "id": event.id,
+            "title": event.title,
+            "destination": path,
+            "sections": [s.name for s in event.sections],
+        }
+
+    albums = await drive.dated_albums(request, day, exclude=matches.keys())
+    root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
+    for key, (folder, path) in albums.items():
+        _, _, section, name = path
+        title = name.removeprefix(f"{day} ")
+        ticket = auth.sign_token(
+            {"sub": user.sub, "root": root, "folder": folder, "prefix": filename_prefix(day, title)},
+            config,
+            "album_match",
+            3600,
+        )
+        matches[key] = {
+            "existing": ticket,
+            "title": title,
+            "destination": path,
+            "sections": re.split(", | and ", section),
+        }
+    return {"matches": list(matches.values())}
+
+
+@router.post("/uploads/batch")
+async def create_upload_batch(
+    batch: UploadBatch, request: Request, event_year: scoutworks.EventYear | None = None
+):
+    config, user = transfers.require(request)
+    root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
+    await transfers.check_membership(request)
+    folder, prefix = await resolve_destination(request, batch, event_year, root)
+    count = len(batch.photos)
+    first = await upload_index.reserve_numbers(request, root, folder, count)
+    ticket = auth.sign_token(
+        {
+            "sub": user.sub,
+            "root": root,
+            "folder": folder,
+            "prefix": prefix,
+            "first": first,
+            "count": count,
+        },
+        config,
+        "album",
+        transfers.RECOVERY_SECONDS,
+    )
+    return {"album": ticket, "access": transfers.upload_access(config, ticket, user.sub)}
+
+
+@router.post("/uploads/resume")
+async def resume_batch(album: Ticket, request: Request):
+    config, data = transfers.read_ticket(request, album, "album")
+    await transfers.check_membership(request)
+    return {"access": transfers.upload_access(config, album, data["sub"])}
+
+
+@router.post("/uploads/start")
+async def start_upload(body: StartUpload, request: Request):
+    return await transfers.start_file(request, body)
+
+
+@router.post("/uploads/complete")
+async def complete_upload(receipt: Ticket, request: Request):
+    return await transfers.complete(request, receipt)
+
+
+@router.post("/uploads/recover")
+async def recover_upload(receipt: Ticket, request: Request):
+    config, data = transfers.read_ticket(request, receipt, "upload")
+    transfers.check_upload_access(request, config, data["sub"], data["batch"])
+    url = await upload_index.pending_upload_url(
+        request, data["token"], data["root"], data["id"], data["folder"]
+    )
+    drive.validate_upload_url(url)
+    return {"url": url, "mime": data["mime"], "sha256": data["sha256"]}
+
+
+@router.post("/uploads/move")
+async def move_upload(receipt: Ticket, request: Request):
+    return await transfers.move_photo(request, receipt)
