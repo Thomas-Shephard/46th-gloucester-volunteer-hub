@@ -58,7 +58,16 @@ Use a fresh `UPLOADS` D1 database. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the sh
 
 Set `founding_year` and order `album_sections` in `group.py`. Omit Whole Group.
 
-Uploads require an initialised Drive index for the selected root.
+### Initialise the index
+
+Stop uploads. Index each root once, even an empty test folder. Apply the migration above first.
+
+1. Export `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and both service account variables. The scanner ignores `.dev.vars`.
+2. Run `uv run --locked python -m tools.index_drive`. The read-only scan stops on missing or duplicate checksums.
+3. Check file IDs and counts against Drive. Verify the uploader can read them with `drive.file`.
+4. Run `npx wrangler d1 execute UPLOADS --local --file .local/drive-index.sql` to enable the scanned root. Keep the SQL private.
+
+Back up D1 with Drive. Use one writer per root and never reset counters. Reconcile changes made outside the Hub manually.
 
 ### Captions
 
@@ -97,3 +106,13 @@ Confirmed email history has no automatic expiry. Pending emails are removed on c
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
+
+- Configure the custom domain and Worker secrets. For remote D1 commands, copy `wrangler.jsonc` to `wrangler.local.jsonc`, set the Worker and database names and database ID, then use `--config wrangler.local.jsonc --remote` instead of `--local`. Verify the target before applying migrations and importing the index.
+- Test [edge rate limits](https://developers.cloudflare.com/waf/rate-limiting-rules/) with shared Wi-Fi and large batches. If filtering by session cookie, exempt `/api/config` and `/api/auth/*`. Keep Worker authentication enabled.
+- Before switching to the archive, test permissions, recovery, metadata filtering, caption retries and Worker CPU usage with non-sensitive files.
+
+### GitHub Actions
+
+1. Match Worker and database names in `wrangler.jsonc` to production. [The workflow](.github/workflows/build-and-test.yml) replaces only the database ID.
+2. Restrict the GitHub `production` environment to `main`. Add `CLOUDFLARE_API_TOKEN` as a secret and `CLOUDFLARE_ACCOUNT_ID` and `D1_DATABASE_ID` as variables.
+3. Set the repository variable `DEPLOY_ENABLED` to `true` to deploy successful pushes to `main`. Set it to `false` to stop deployments. Migrations remain manual.
