@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1979b5">
+  <title>Volunteer Hub</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/hub.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <main id="main">
+    <section id="login-screen" hidden aria-labelledby="login-heading">
+      <img class="group-mark" src="/assets/scouts-logo.png" width="72" height="66" alt="Scouts">
+      <h1 id="login-heading"></h1>
+      <a id="sign-in" href="/api/auth/login"><img src="/assets/google-signin.png" width="180" height="40" alt="Sign in with Google"></a>
+      <p id="login-description"></p>
+      <div id="login-error" class="hub-error" role="alert"></div>
+    </section>
+    <noscript><p>Enable JavaScript to use the Volunteer Hub.</p></noscript>
+    <p id="loading" role="status">
+      Loading the Volunteer Hub&hellip; <a href="">Reload the page</a>
+    </p>
+    <div id="startup-error" class="hub-error" role="alert" hidden>
+      The Volunteer Hub couldn't load. <a href="">Try again</a>
+    </div>
+    <div id="feedback" class="hub-error" role="alert"></div>
+    <div id="hub" hidden>
+      <header class="page-links">
+        <h1 id="welcome"></h1>
+        <button id="sign-out" type="button">Sign out</button>
+      </header>
+      <input id="link-search" type="search" aria-label="Search volunteer links" placeholder="Search links" autocomplete="off">
+      <p id="no-links" role="status" hidden>No matching links. Try a different word.</p>
+      <nav class="hub-links" id="links" aria-label="Volunteer tools"></nav>
+    </div>
+  </main>
+</body>
+</html>

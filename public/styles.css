@@ -1,0 +1,269 @@
+@font-face {
+  font-family: "Nunito Sans";
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url("/assets/nunito-sans.woff2") format("woff2");
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: #f5f8fa;
+  color: #263441;
+  font: 0.9375rem/1.5 "Nunito Sans", Arial, sans-serif;
+}
+
+a {
+  color: #176ba0;
+  text-underline-offset: 3px;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 3px solid #2575c4;
+  outline-offset: 3px;
+}
+
+.skip {
+  position: absolute;
+  left: 16px;
+  top: 8px;
+  background: white;
+  padding: 10px;
+}
+
+.skip:not(:focus) {
+  clip-path: inset(50%);
+}
+
+main {
+  max-width: 800px;
+  margin: 32px auto 64px;
+  padding: 0 24px;
+}
+
+@media (max-width: 480px) {
+  main {
+    padding: 0 16px;
+    margin-top: 24px;
+  }
+}
+
+h1 {
+  margin: 0;
+  line-height: 1.2;
+}
+
+p {
+  margin: 10px 0;
+}
+
+/* Loading and errors */
+noscript:has(p) + #loading {
+  display: none;
+}
+
+#loading a {
+  animation: show-reload 0s 5s backwards;
+}
+
+@keyframes show-reload {
+  from { visibility: hidden; }
+}
+
+.hub-error:not(:empty) {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid #efc4c7;
+  border-radius: 8px;
+  background: #fff3f3;
+  color: #84262e;
+  font-weight: 600;
+}
+
+#startup-error a {
+  color: inherit;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* Sign-in */
+body:has(#login-screen:not([hidden])) {
+  background: #f4f0f8;
+}
+
+main:has(#login-screen:not([hidden])) {
+  display: grid;
+  align-content: center;
+  min-height: 100svh;
+  margin: 0 auto;
+  padding: 32px 20px;
+}
+
+#login-screen {
+  width: min(100%, 440px);
+  margin: 0 auto;
+  padding: clamp(28px, 6vw, 48px) 24px;
+  text-align: center;
+  background: white;
+  border: 1px solid #e5deed;
+  border-radius: 16px;
+}
+
+.group-mark {
+  display: block;
+  margin: 0 auto 20px;
+}
+
+#login-heading {
+  margin-bottom: 24px;
+  color: #7413dc;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+#sign-in {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  border-radius: 24px;
+}
+
+#sign-in:hover {
+  box-shadow: 0 2px 8px #26344118;
+}
+
+#login-description:empty {
+  display: none;
+}
+
+#login-description {
+  max-width: 290px;
+  margin: 20px auto 0;
+  color: #596b79;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+#login-error:not(:empty) {
+  margin: 24px 0 0;
+  white-space: pre-line;
+  text-wrap: balance;
+}
+
+/* Volunteer links */
+.page-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  font-size: 0.875rem;
+}
+
+#welcome {
+  font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.page-links button {
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  text-underline-offset: 3px;
+  color: #176ba0;
+  font-weight: 700;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.page-links button:hover,
+.hub-links a:hover {
+  text-decoration: underline;
+}
+
+#link-search {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid #788994;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font-size: 1rem;
+}
+
+.hub-links {
+  margin-top: 16px;
+}
+
+.hub-links section {
+  margin-bottom: 20px;
+  padding: 16px 20px 6px;
+  background: white;
+  border: 1px solid #dce4e9;
+  border-radius: 12px;
+}
+
+.hub-links h2 {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+  font-weight: 900;
+}
+
+.hub-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 10px 0;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.hub-links a:not([hidden]) ~ a {
+  border-top: 1px solid #e8eef2;
+}
+
+.hub-links svg {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-links a::after {
+  content: "→" / "";
+  margin-left: auto;
+  color: #596b79;
+  font-size: 1.125rem;
+}
+
+.hub-links a[target]::after {
+  content: "↗" / "opens in a new tab";
+}

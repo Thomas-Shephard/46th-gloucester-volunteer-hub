@@ -16,4 +16,5 @@ dev = [
     "workers-runtime-sdk",
     "uv>=0.12.3",
     "cryptography>=50.0.2",
+    "playwright>=1.66.1",
 ]
