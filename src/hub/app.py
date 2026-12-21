@@ -11,7 +11,7 @@ protected = APIRouter(prefix="/api", dependencies=[Depends(auth.require_user)])
 
 
 @app.middleware("http")
-async def response_headers(request, call_next):
+async def response_headers(request: Request, call_next):
     request.state.session = None
     response = await call_next(request)
     session: auth.Session | None = request.state.session

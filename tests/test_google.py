@@ -51,10 +51,17 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(error.exception.status_code, 403)
 
     async def test_invalid_service_account_never_sends_an_assertion(self):
-        for email, key in [("", PRIVATE_KEY), ("service@example.org", ""), ("service@example.org", "invalid")]:
+        for email, key in [
+            ("", PRIVATE_KEY),
+            ("service@example.org", ""),
+            ("service@example.org", "invalid"),
+        ]:
             env = SimpleNamespace(GOOGLE_SERVICE_ACCOUNT_EMAIL=email, GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=key)
             request = Request({"type": "http", "env": env})
-            with self.subTest(email=email, has_key=bool(key)), patch.object(google, "request_json") as exchange:
+            with (
+                self.subTest(email=email, has_key=bool(key)),
+                patch.object(google, "request_json") as exchange,
+            ):
                 with self.assertRaises(HTTPException) as error:
                     await google.access_token(request, "directory")
                 self.assertEqual(error.exception.status_code, 503)
@@ -62,7 +69,9 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_valid_tokens_are_cached_by_scope(self):
         email = "service@example.org"
-        env = SimpleNamespace(GOOGLE_SERVICE_ACCOUNT_EMAIL=email, GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=PRIVATE_KEY)
+        env = SimpleNamespace(
+            GOOGLE_SERVICE_ACCOUNT_EMAIL=email, GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=PRIVATE_KEY
+        )
         request = Request({"type": "http", "env": env})
         responses = [
             {"access_token": "first", "expires_in": 3600},
@@ -106,10 +115,14 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
                 token.assert_awaited_once_with(request, google.MEMBER_SCOPE)
                 lookup.assert_awaited_once_with(
                     f"https://admin.googleapis.com/admin/directory/v1/groups/{group.volunteers_group}/members/user-1",
-                    bearer="directory-token", allow_missing=True,
+                    bearer="directory-token",
+                    allow_missing=True,
                 )
             for changes in ({"id": "other"}, {"type": "GROUP"}, {"status": "SUSPENDED"}):
-                with self.subTest(changes=changes), patch.object(google, "request_json", return_value=member | changes):
+                with (
+                    self.subTest(changes=changes),
+                    patch.object(google, "request_json", return_value=member | changes),
+                ):
                     self.assertFalse(await google.volunteer_member(request, "user-1"))
 
     async def test_directory_404_means_not_a_member(self):
