@@ -24,9 +24,12 @@ PROTECTED_URL = "/api/private"
 class AuthTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        async def private():
+            return {}
+
         cls.enterClassContext(patch.object(app.router, "routes", app.routes.copy()))
         app.add_api_route(
-            PROTECTED_URL, lambda: {}, methods=["GET", "POST"], dependencies=[Depends(auth.require_user)]
+            PROTECTED_URL, private, methods=["GET", "POST"], dependencies=[Depends(auth.require_user)]
         )
 
     def setUp(self):
@@ -156,7 +159,9 @@ class AuthTests(unittest.TestCase):
         token = create_id_token(query["nonce"][0])
         header, payload, signature = token.split(".")
         signature = ("A" if signature[0] != "A" else "B") + signature[1:]
-        with patch.object(google, "request_json", return_value={"id_token": f"{header}.{payload}.{signature}"}):
+        with patch.object(
+            google, "request_json", return_value={"id_token": f"{header}.{payload}.{signature}"}
+        ):
             response = self.callback(query["state"][0], code="test-code")
         self.assertEqual(response.headers["location"], "/?signin=failed")
         self.assertIsNone(self.client.get("/api/config").json()["user"])
@@ -290,8 +295,13 @@ class AuthTests(unittest.TestCase):
     def test_session_requires_group_issuer(self):
         token = jwt.encode(
             {
-                "kind": "session", "sub": "old", "exp": int(time.time()) + 600,
-                "email": "old@example.test", "given_name": "", "internal": True, "checked": int(time.time()),
+                "kind": "session",
+                "sub": "old",
+                "exp": int(time.time()) + 600,
+                "email": "old@example.test",
+                "given_name": "",
+                "internal": True,
+                "checked": int(time.time()),
             },
             CONFIG.session_secret,
             algorithm="HS256",
