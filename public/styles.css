@@ -23,10 +23,14 @@
 }
 
 #login-description:empty,
-#events-status:empty,
 .events:empty {
   display: none;
 }
+
+#events-status:empty {
+  margin: 0;
+}
+
 body {
   accent-color: var(--accent);
   margin: 0;
