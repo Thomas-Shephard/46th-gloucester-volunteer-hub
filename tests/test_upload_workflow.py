@@ -148,6 +148,27 @@ class IndexedPhotoTests(IndexTestCase):
             ):
                 await uploads.find_or_reserve_photo(self.request, ALBUM, "a" * 64, 10, "owner")
 
+    async def test_late_transfer_is_not_a_duplicate_of_the_replacement_original(self):
+        await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", 10)
+        token = await self.begin_upload("file", "same", 10, owner="a")
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", 10)
+        file = {
+            "id": "file",
+            "parents": ["folder"],
+            "sha256Checksum": "same",
+            "size": "10",
+            "appProperties": {"uploadToken": token},
+        }
+        with (
+            patch.object(drive, "request_json", return_value=file),
+            patch.object(drive, "new_id", return_value="fresh"),
+        ):
+            result = await uploads.find_or_reserve_photo(
+                self.request, ALBUM, "different", 8, "c", "original-b"
+            )
+        self.assertEqual(result, "fresh")
+
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
         await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
         token = await self.begin_upload("file", "first", 10, owner="a")
@@ -208,7 +229,7 @@ class UploadWorkflowTests(UploadTestCase):
         body = {**upload_body(album_ticket()), "original_sha256": "b" * 64}
 
         async def start_session(*args):
-            self.db.execute("UPDATE photos SET sha256 = ?, stored_size = ?", ("c" * 64, 8))
+            self.db.execute("UPDATE photos SET sha256 = ?, stored_size = ?", (digest, size))
             return UPLOAD_URL
 
         with (
@@ -216,10 +237,12 @@ class UploadWorkflowTests(UploadTestCase):
             patch.object(drive, "new_id", return_value="file"),
             patch.object(drive, "start_resumable_upload", start_session),
         ):
-            response = self.client.post("/api/uploads/start", json=body)
-
-        self.assertEqual(response.status_code, 409)
-        self.assertIsNone(self.db.execute("SELECT token FROM upload_attempts").fetchone())
+            for digest, size in (("c" * 64, PHOTO["size"]), (body["sha256"], 8)):
+                with self.subTest(digest=digest, size=size):
+                    self.db.execute("DELETE FROM photos")
+                    response = self.client.post("/api/uploads/start", json=body)
+                    self.assertEqual(response.status_code, 409)
+                    self.assertIsNone(self.db.execute("SELECT token FROM upload_attempts").fetchone())
 
     def test_batch_position_accepts_only_the_same_original(self):
         body = upload_body(album_ticket())

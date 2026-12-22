@@ -25,7 +25,9 @@ class UploadIndexTests(IndexTestCase):
 
     async def test_claim_retries_keep_id_and_verified_rows_cannot_be_claimed(self):
         async def claim(owner):
-            return await idx.reserve_photo(self.request, ROOT, "hash", owner + "-id", owner, size=10)
+            match = await idx.find_photo(self.request, ROOT, "hash", None)
+            file_id = match["file_id"] if match else owner + "-id"
+            return await idx.reserve_photo(self.request, ROOT, "hash", file_id, owner, size=10)
 
         self.assertEqual(await claim("a"), "a-id")
         self.assertIsNone(await claim("b"))
@@ -52,6 +54,26 @@ class UploadIndexTests(IndexTestCase):
         self.assertIsNone(await idx.reserve_photo(self.request, ROOT, "original", "other", "b"))
         self.assertTrue(await idx.reserve_photo(self.request, ROOT, "full", "third", "c"))
         self.assertIsNone(await idx.reserve_photo(self.request, ROOT, "compressed", "fourth", "d", "full"))
+
+    async def test_pending_transfer_keeps_its_hash_until_confirmation(self):
+        await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
+        token = await self.begin_upload("file", "first", 10, owner="a")
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        self.assertEqual(
+            await idx.reserve_photo(self.request, ROOT, "second", "file", "b", "original", 8), "file"
+        )
+
+        self.assertIsNone(await idx.reserve_photo(self.request, ROOT, "first", "other", "c", size=10))
+        match = await idx.find_photo(self.request, ROOT, "first", None)
+        assert match is not None
+        self.assertEqual(match["file_id"], "file")
+        await idx.confirm_upload(self.request, ROOT, "first", "file", token, 10, "folder")
+
+    async def test_conflicting_expired_reservations_cannot_be_combined(self):
+        await idx.reserve_photo(self.request, ROOT, "first", "one", "a", "original-a", 10)
+        await idx.reserve_photo(self.request, ROOT, "second", "two", "b", "original-b", 8)
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        self.assertIsNone(await idx.reserve_photo(self.request, ROOT, "second", "two", "c", "original-a", 8))
 
     async def test_failed_caption_scheduling_rolls_back_verification(self):
         await idx.reserve_photo(self.request, ROOT, "hash", "file", "owner", size=10)
