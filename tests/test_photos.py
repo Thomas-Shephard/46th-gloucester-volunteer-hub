@@ -107,6 +107,17 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#link-status")).to_have_text("Link copied")
         self.assertEqual(self.page.evaluate("window.copied"), "https://hub.test" + EVENT_LINK)
 
+    def test_share_offers_manual_copy_when_sharing_and_clipboard_access_fail(self):
+        self.page.add_init_script("""
+            const denied = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+            navigator.share = denied;
+            navigator.clipboard.writeText = denied;
+            window.prompt = (_, url) => window.prompted = url;
+        """)
+        self.page.goto(EVENT_LINK + "&from=home")
+        self.page.get_by_role("button", name="Share", exact=True).click()
+        self.assertEqual(self.page.evaluate("window.prompted"), "https://hub.test" + EVENT_LINK)
+
     def test_cancelling_share_leaves_the_clipboard_untouched_and_allows_retry(self):
         self.page.add_init_script("""
             window.attempts = [];
@@ -195,6 +206,15 @@ class PhotoTests(BrowserTestCase):
         self.page.reload()
         expect(self.page.get_by_role("radio", name="New event")).to_be_visible()
 
+    def test_editing_a_shared_album_preserves_its_start_date(self):
+        album = {**ALBUM, "date": "1996-06-23"}
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=album))
+        self.page.goto(ALBUM_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        date = self.page.get_by_label("Start date")
+        expect(date).to_be_visible()
+        expect(date).to_have_value(album["date"])
+
     def test_changing_events_discards_a_pending_album_share(self):
         delayed = []
         self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
@@ -213,6 +233,7 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("radio", name="Existing event").check()
         self.page.get_by_role("button", name="Camp").click()
         expect(share).to_be_disabled()
+        share.press("Enter")
         delayed[0].fulfill(json={"id": ALBUM_ID})
         expect(share).to_be_enabled()
         self.assertEqual(self.page.evaluate("window.shared"), [])
@@ -224,7 +245,9 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(ALBUM_LINK)
         share = self.page.get_by_role("button", name="Share", exact=True)
         share.press("Enter")
-        expect(self.page.get_by_role("alert").filter(has_text="Invalid date")).to_be_visible()
+        alert = self.page.get_by_role("alert").filter(has_text="Invalid date")
+        expect(alert).to_be_visible()
+        expect(alert).to_have_text("Invalid date")
         expect(share).to_be_focused()
         expect(share).to_be_enabled()
 
