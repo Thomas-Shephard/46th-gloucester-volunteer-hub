@@ -743,6 +743,17 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator(".file-row")).to_have_count(1)
         expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
 
+    def test_selection_keeps_photos_at_the_size_and_count_limits(self):
+        self.config.update(max_file_bytes=len(PNG), max_files=1)
+        self.page.goto(EVENT_LINK)
+        oversized: FilePayload = {**PHOTO, "name": "large.png", "buffer": PNG + b"x"}
+        self.page.locator("#files").set_input_files([oversized, PHOTO])
+        expect(self.feedback).to_contain_text("Skipped 1")
+        expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
+        self.page.get_by_label("Add more").set_input_files({**PHOTO, "name": "extra.png"})
+        expect(self.upload).to_have_text("Upload 1 photo")
+        expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
+
     def test_missing_image_module_offers_recovery_before_and_during_upload(self):
         self.page.route("/photos/image.js", lambda route: route.abort())
         self.page.goto(EVENT_LINK)
@@ -998,10 +1009,14 @@ class PhotoTests(BrowserTestCase):
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         expect(self.page.get_by_role("img", name="copy.png: duplicate")).to_be_visible()
         self.assertEqual(len(starts), 1)
+        self.page.route(
+            "**/api/uploads/batch*",
+            lambda r: r.fulfill(json={"album": "second", "access": "fresh", "folder_url": FOLDER_URL}),
+        )
         self.page.get_by_label("Add more").set_input_files([PHOTO, OTHER_PHOTO])
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
-        self.assertEqual(len(starts), 3)
+        self.assertEqual([body["album"] for body in starts], ["ticket", "second", "second"])
 
     def test_mixed_batch_counts_duplicates_and_links_to_the_selected_album(self):
         def start(route):
@@ -1111,13 +1126,20 @@ class PhotoTests(BrowserTestCase):
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
         starts = []
+        transfers = []
         receipts = []
 
         def start(route):
             index = route.request.post_data_json["index"]
             starts.append(index)
             receipt = f"photo-{index}-attempt-{starts.count(index)}"
-            route.fulfill(json={"url": f"/drive/{index}", "receipt": receipt})
+            route.fulfill(json={"url": f"/drive/{receipt}", "receipt": receipt})
+
+        def transfer(route):
+            receipt = route.request.url.rsplit("/", 1)[1]
+            if route.request.method == "PUT" and route.request.post_data_buffer:
+                transfers.append(receipt)
+            route.fulfill(status=404 if receipt == "photo-1-attempt-1" else 200)
 
         def complete(route):
             receipt = route.request.post_data_json["receipt"]
@@ -1129,8 +1151,7 @@ class PhotoTests(BrowserTestCase):
 
         self.page.route("/api/uploads/start", start)
         self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
-        self.page.route("/drive/*", lambda r: r.fulfill(status=200))
-        self.page.route("/drive/1", lambda r: r.fulfill(status=404), times=1)
+        self.page.route("/drive/*", transfer)
         self.page.route("/api/uploads/complete", complete)
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "name": "copy.png"}, OTHER_PHOTO])
@@ -1151,6 +1172,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator('[data-state="uploaded"]')).to_have_count(2)
         self.assertEqual(receipts, ["photo-0-attempt-1", "photo-1-attempt-1", "photo-1-attempt-2"])
         self.assertCountEqual(starts, [0, 1, 1])
+        self.assertCountEqual(transfers, receipts)
 
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
         hashes = []
