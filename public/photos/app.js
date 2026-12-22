@@ -274,7 +274,7 @@ async function prepareBatch() {
       entry.sha256 ??= await photoHash(entry.file);
     } catch (cause) {
       if (cause.name !== "NotFoundError" && cause.name !== "NotReadableError") throw cause;
-      throw new Error(`Couldn't read ${entry.file.name}. Remove it or select it again.`, { cause });
+      throw new Error(`Couldn't read ${entry.file.name}. Remove it before trying again.`, { cause });
     }
   });
   const photos = new Map();
