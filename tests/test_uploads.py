@@ -77,6 +77,12 @@ class UploadBatchTests(UploadTestCase):
             url, json={"photos": [self.photo] if photos is None else photos, **destination}
         )
 
+    def batch_claims(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        claims = auth.verify_token(response.json()["album"], CONFIG, "album")
+        assert claims is not None
+        return claims
+
     def test_uploads_open_at_the_event_start(self):
         start = datetime(2026, 7, 1, 12, tzinfo=UTC)
         camp = Event(id="camp", title="Camp", startsAt=start, endsAt=start + timedelta(days=2), sections=[])
@@ -129,10 +135,7 @@ class UploadBatchTests(UploadTestCase):
             ("day", suggested, "dated", "2024-07-01_Hike"),
         ]:
             with self.subTest(source=source), patch.object(drive, "verify_folder") as verify:
-                response = self.post_batch(existing=choice["existing"])
-                self.assertEqual(response.status_code, 200, response.text)
-                claims = auth.verify_token(response.json()["album"], CONFIG, "album")
-                assert claims is not None
+                claims = self.batch_claims(self.post_batch(existing=choice["existing"]))
                 self.assertEqual(claims["prefix"], prefix)
                 self.assertEqual(claims["folder"], folder)
                 verify.assert_awaited_once_with(ANY, folder)
@@ -162,10 +165,12 @@ class UploadBatchTests(UploadTestCase):
                 self.assertEqual(response.status_code, 422)
         self.create_folder.assert_not_awaited()
 
-    def test_batch_accepts_the_maximum_count_and_size(self):
+    def test_maximum_batch_reserves_a_number_for_each_photo(self):
         photos = [{"name": f"{i}.jpg", "size": 25 * 1024 * 1024} for i in range(200)]
-        response = self.post_batch(album=self.album, photos=photos)
-        self.assertEqual(response.status_code, 200, response.text)
+        batch = self.batch_claims(self.post_batch(album=self.album, photos=photos))
+        self.assertEqual(batch["count"], 200)
+        following = self.batch_claims(self.post_batch(album=self.album))
+        self.assertEqual(following["first"], 201)
 
     def test_invalid_year_skips_scoutworks(self):
         with patch("src.hub.scoutworks.events_for") as events:
@@ -192,12 +197,10 @@ class UploadBatchTests(UploadTestCase):
         walk = camp.model_copy(update={"id": "walk", "title": "Walk"})
         with patch("src.hub.scoutworks.events_for", return_value=[walk, camp]):
             response = self.post_batch(event_id="camp", event_year=2026)
-        self.assertEqual(response.status_code, 200)
+        data = self.batch_claims(response)
         path, key = self.create_folder.call_args.args[1:]
         self.assertEqual(key, "live:camp")
         self.assertEqual(path, ["2026", "Cubs", "2026-10-16 Autumn camp"])
-        data = auth.verify_token(response.json()["album"], CONFIG, "album")
-        assert data is not None
         self.assertEqual(data["folder"], "drive-folder")
         self.assertEqual(
             uploads.upload_name(data, 0, "roasting campfire marshmallows"),
@@ -213,11 +216,16 @@ class UploadBatchTests(UploadTestCase):
         path, _ = self.album_destination(year=group.founding_year)
         self.assertEqual(path[0], str(group.founding_year))
 
-    def test_album_date_changes_the_folder_and_identity(self):
-        path, key = self.album_destination()
+    def test_album_date_changes_the_folder_identity_and_filename_prefix(self):
+        undated = self.batch_claims(self.post_batch(album=self.album))
+        path, key = self.create_folder.call_args.args[1:]
         self.assertEqual(path, ["2024", "Cubs", "Woodland walk"])
-        dated, dated_key = self.album_destination(date="2024-06-01")
-        self.assertEqual(dated[-1], "2024-06-01 Woodland walk")
+        self.assertEqual(undated["prefix"], "2024_Woodland-walk")
+
+        dated = self.batch_claims(self.post_batch(album={**self.album, "date": "2024-06-01"}))
+        dated_path, dated_key = self.create_folder.call_args.args[1:]
+        self.assertEqual(dated_path[-1], "2024-06-01 Woodland walk")
+        self.assertEqual(dated["prefix"], "2024-06-01_Woodland-walk")
         self.assertNotEqual(key, dated_key)
 
     def test_album_identity_ignores_whitespace_but_distinguishes_sections(self):
@@ -256,16 +264,6 @@ class UploadBatchTests(UploadTestCase):
                 self.assertEqual(response.status_code, 422)
         self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
-
-    def test_named_album_filename_uses_known_date_or_year(self):
-        self.create_folder.side_effect = ["year-folder", "dated-folder"]
-        for day, stamp in [(None, "2024"), ("2024-06-01", "2024-06-01")]:
-            with self.subTest(day=day):
-                response = self.post_batch(album={**self.album, "date": day})
-                self.assertEqual(response.status_code, 200)
-                data = auth.verify_token(response.json()["album"], CONFIG, "album")
-                assert data is not None
-                self.assertEqual(uploads.upload_name(data, 0, ""), f"{stamp}_Woodland-walk_001.jpg")
 
 
 class AlbumLinkTests(UploadTestCase):
@@ -319,18 +317,21 @@ class EventMatchingTests(UploadTestCase):
             "manual:hike": drive.EventFolder("a", "Cubs", date(2023, 12, 31), "Hike"),
             "manual:trip": drive.EventFolder("b", "Cubs", date(2023, 12, 30), "Trip"),
         }
+        picnic = drive.EventFolder("c", "Cubs", date(2024, 1, 1), "Picnic")
         with (
             patch("src.hub.scoutworks.events_for", side_effect=[[old, camp], [camp, walk]]) as events,
-            patch.object(drive, "event_folders", side_effect=[folders, {}]) as albums,
+            patch.object(drive, "event_folders", side_effect=[folders, {"manual:picnic": picnic}]) as albums,
         ):
             matches = self.client.get("/api/album-matches?day=2024-01-01").json()["matches"]
         self.assertEqual(events.await_args_list, [call(2023, ANY), call(2024, ANY)])
         self.assertEqual([request.args[2] for request in albums.await_args_list], [2023, 2024])
+        self.assertEqual(matches[0]["title"], "Picnic")
         self.assertCountEqual(
-            [(item["title"], item["year"]) for item in matches],
-            [("Hike", 2023), ("Camp", 2023), ("Walk", 2024)],
+            [(item["title"], item["year"]) for item in matches[1:-1]],
+            [("Hike", 2023), ("Walk", 2024)],
         )
         self.assertEqual(matches[-1]["id"], "camp")
+        self.assertEqual(matches[-1]["year"], 2023)
 
     def test_only_browsing_shows_upcoming_scoutworks_events(self):
         event = Event(id="camp", title="Camp", sections=[], startsAt="2024-07-02T10:00:00Z", endsAt=None)
@@ -387,8 +388,8 @@ class EventMatchingTests(UploadTestCase):
                 patch("src.hub.scoutworks.events_for", return_value=[event]),
                 patch.object(drive, "request_json", side_effect=pages),
             ):
-                camp, hike = self.client.get(url).json()[field]
-                self.assertEqual(camp["id"], "camp")
-                self.assertEqual(camp["sections"], ["Cubs"])
-                self.assertEqual(hike["title"], "Hike")
-                self.assertEqual(hike["sections"], ["Cubs", "Scouts"])
+                choices = self.client.get(url).json()[field]
+                self.assertCountEqual(
+                    [(item.get("id"), item["title"], item["sections"]) for item in choices],
+                    [("camp", "Camp", ["Cubs"]), (None, "Hike", ["Cubs", "Scouts"])],
+                )
