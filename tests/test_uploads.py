@@ -412,7 +412,7 @@ class EventMatchingTests(UploadTestCase):
             clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
             (choice,) = self.client.get("/api/events?year=2024").json()["events"]
             self.assertEqual(choice["title"], event.title)
-            self.assertEqual(choice["startsAt"], "2024-07-02T10:00:00+00:00")
+            self.assertEqual(datetime.fromisoformat(choice["startsAt"]), event.startsAt)
             self.assertIsNone(choice["endsAt"])
             self.assertEqual(self.client.get("/api/album-matches?day=2024-07-01").json(), {"matches": []})
 

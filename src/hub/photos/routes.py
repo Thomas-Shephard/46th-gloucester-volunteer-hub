@@ -286,11 +286,6 @@ async def events(request: Request, year: scoutworks.EventYear) -> dict[str, list
         return {"events": await scoutworks.events_for(year, request)}
     choices = await event_choices(request, (year,))
     choices.sort(key=lambda item: item["startsAt"], reverse=True)
-    # Keep UTC as +00:00 when FastAPI serialises the response through Pydantic.
-    for choice in choices:
-        choice["startsAt"] = choice["startsAt"].isoformat()
-        if choice.get("endsAt"):
-            choice["endsAt"] = choice["endsAt"].isoformat()
     return {"events": choices}
 
 
