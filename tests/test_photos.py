@@ -780,6 +780,28 @@ class PhotoTests(BrowserTestCase):
         expect(self.upload).to_be_enabled()
         expect(self.page.locator(".file-row")).to_have_count(1)
 
+    def test_expired_sign_in_pauses_the_queue_until_retry(self):
+        starts = []
+
+        def start(route):
+            starts.append(route.request.post_data_json["index"])
+            route.fulfill(status=401, json={})
+
+        self.page.route("/api/uploads/start", start)
+        self.page.goto(EVENT_LINK)
+        photos: list[FilePayload] = [{**PHOTO, "buffer": PNG + bytes([i])} for i in range(6)]
+        self.page.locator("#files").set_input_files(photos)
+        self.upload.click()
+        expect(self.feedback).to_contain_text("Sign-in expired")
+        self.assertLessEqual(len(starts), 2)
+        expect(self.photos_heading).to_have_text("6 photos remaining")
+
+        self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json={**VERIFIED, "duplicate": True}))
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("6 duplicates skipped")
+        expect(self.feedback).to_be_empty()
+
     def test_denied_upload_does_not_trigger_access_renewal(self):
         self.page.route(
             "/api/uploads/start", lambda r: r.fulfill(status=403, json={"detail": "Access denied."})
@@ -967,6 +989,17 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("button", name="Camp").click()
         expect(self.page.get_by_label("Choose photos")).to_be_visible()
         expect(self.feedback).to_be_empty()
+
+    def test_verification_conflicts_show_one_message_for_the_batch(self):
+        message = "Could not verify this upload. Please check the album before retrying."
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={"detail": message}))
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("2 photos failed")
+        expect(self.feedback).to_have_text(message)
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
         starts = []

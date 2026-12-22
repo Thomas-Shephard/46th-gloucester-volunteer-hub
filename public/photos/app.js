@@ -47,6 +47,7 @@ function updateControls() {
   $("add-photos").hidden = !picker.selected || picker.future;
   const complete = files.every((entry) => entry.outcome);
   const locked = uploading || (!!albumTicket && !complete);
+  const canChoose = config.uploads_enabled && !locked;
   $("change-destination").disabled = locked;
   window.onbeforeunload = uploading || !complete ? warnBeforeLeaving : null;
 
@@ -60,16 +61,17 @@ function updateControls() {
   $("clear").textContent = albumTicket ? "Start over" : "Clear";
   $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
   $("dropzone").className = files.length ? "text-button" : "dropzone";
-  $("files").disabled = locked || !config.uploads_enabled;
-  $("dropzone").hidden = $("files").disabled;
+  $("files").disabled = !canChoose;
+  $("dropzone").hidden = !canChoose;
   for (const button of document.querySelectorAll(".remove")) button.hidden = uploading || !!albumTicket;
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
   $("skip-upload").hidden = $("upload").disabled;
   $("upload").textContent = albumTicket ? "Retry" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
-  $("album-link").hidden = !picker.selected?.folder_url;
-  if (picker.selected?.folder_url) $("album-link").href = picker.selected.folder_url;
+  const folder = picker.selected?.folder_url;
+  $("album-link").hidden = !folder;
+  if (folder) $("album-link").href = folder;
 
   updateProgress();
 }
@@ -84,13 +86,13 @@ viewer.onclick = (event) => {
   if (event.target === viewer) viewer.close();
 };
 
-function showThumbnail(entry) {
+function showThumbnail(entry, preview) {
   const button = $("photo-preview").content.firstElementChild.cloneNode(true);
   button.setAttribute("aria-label", "Enlarge " + entry.file.name);
   const img = button.querySelector("img");
   const fallback = entry.row.querySelector(".thumb");
   img.onerror = () => button.replaceWith(fallback);
-  entry.url = URL.createObjectURL(entry.preview);
+  entry.url = URL.createObjectURL(preview);
   img.src = entry.url;
   button.onclick = () => {
     fullPhoto.alt = entry.file.name;
@@ -100,14 +102,13 @@ function showThumbnail(entry) {
   fallback.replaceWith(button);
 }
 
-function addRow(entry) {
+function addRow(file, extension) {
   const row = $("photo-row").content.firstElementChild.cloneNode(true);
-  entry.row = row;
-  entry.status = row.querySelector(".photo-status");
-  row.querySelector(".thumb").textContent = entry.file.name.split(".").pop().toUpperCase();
-  row.title = entry.file.name;
+  const entry = { file, row, status: row.querySelector(".photo-status") };
+  row.querySelector(".thumb").textContent = extension.slice(1).toUpperCase();
+  row.title = file.name;
   const remove = row.querySelector(".remove");
-  remove.setAttribute("aria-label", "Remove " + entry.file.name);
+  remove.setAttribute("aria-label", "Remove " + file.name);
   remove.onclick = () => {
     const neighbour = row.nextElementSibling ?? row.previousElementSibling;
     removeRow(entry);
@@ -138,12 +139,16 @@ function selectionChanged() {
   updateControls();
 }
 
+let thumbnails = Promise.resolve();
+
 function addFiles(incoming) {
   if ($("files").disabled || !incoming.length) return;
   let skipped = 0;
   for (const file of incoming) {
-    const ext = "." + file.name.split(".").pop().toLowerCase();
+    const dot = file.name.lastIndexOf(".");
+    const ext = file.name.slice(dot).toLowerCase();
     if (
+      dot < 1 ||
       !config.extensions.includes(ext) ||
       !file.size ||
       file.size > config.max_file_bytes ||
@@ -155,37 +160,29 @@ function addFiles(incoming) {
       continue;
     }
     if (albumTicket) clearSelection();
-    files.push(addRow({ file }));
+    const entry = addRow(file, ext);
+    files.push(entry);
+    thumbnails = thumbnails.then(() => makeThumbnail(entry)).catch(console.error);
   }
   selectionChanged();
   if (skipped)
     $("feedback").textContent =
       `Skipped ${skipped} file(s). Choose up to ${config.max_files} JPEG, PNG, HEIC or HEIF photos, ` +
       `each up to ${config.max_file_bytes / 1048576} MiB.`;
-  makeThumbnails();
 }
 
-let makingThumbnails = false;
-async function makeThumbnails() {
-  if (makingThumbnails) return;
-  makingThumbnails = true;
+async function makeThumbnail(entry) {
+  if (!entry.row.isConnected) return;
+  let preview;
   try {
-    while (true) {
-      const entry = files.find((file) => file.preview === undefined);
-      if (!entry) break;
-      try {
-        const { photoPreview } = await import("./image.js");
-        entry.preview = await photoPreview(entry.file);
-      } catch {
-        entry.preview = null;
-        continue;
-      }
-      if (entry.row.isConnected) showThumbnail(entry);
-    }
-  } finally {
-    makingThumbnails = false;
+    const { photoPreview } = await import("./image.js");
+    preview = await photoPreview(entry.file);
+  } catch {
+    return;
   }
+  if (entry.row.isConnected) showThumbnail(entry, preview);
 }
+
 $("files").onchange = (e) => {
   addFiles(e.target.files);
   e.target.value = "";
@@ -231,10 +228,11 @@ $("upload").onclick = async () => {
   keepAwake();
   try {
     await uploadBatch();
+    uploadSummary();
   } catch (error) {
+    if (albumTicket) uploadSummary("remaining");
     $("feedback").textContent = error.message;
   } finally {
-    if (albumTicket) uploadSummary();
     uploading = false;
     document.removeEventListener("visibilitychange", keepAwake);
     lock?.then((sentinel) => sentinel?.release());
@@ -265,11 +263,16 @@ async function prepareBatch() {
   await uploadQueue(files, async (entry) => {
     entry.sha256 ??= await photoHash(entry.file);
   });
-  const unique = new Map();
+  const photos = new Map();
+  const duplicates = [];
   for (const entry of files) {
-    if (!unique.has(entry.sha256)) unique.set(entry.sha256, entry);
+    if (photos.has(entry.sha256)) {
+      duplicates.push(entry);
+      continue;
+    }
+    entry.index = photos.size;
+    photos.set(entry.sha256, { name: entry.file.name, size: entry.file.size });
   }
-  const photos = Array.from(unique.values(), ({ file }) => ({ name: file.name, size: file.size }));
 
   const selected = picker.selected;
   const query = selected.id ? `?event_year=${selected.year}` : "";
@@ -277,17 +280,13 @@ async function prepareBatch() {
     event_id: selected.id,
     existing: selected.existing,
     album: selected.album,
-    photos,
+    photos: [...photos.values()],
   });
   picker.setFolder(result.folder_url);
   albumTicket = result.album;
-  let index = 0;
-  for (const entry of files) {
-    if (unique.get(entry.sha256) === entry) entry.index = index++;
-    else {
-      entry.outcome = "duplicate";
-      showStatus(entry, entry.outcome);
-    }
+  for (const entry of duplicates) {
+    entry.outcome = "duplicate";
+    showStatus(entry, entry.outcome);
   }
   updateControls();
   return result.access;
@@ -315,9 +314,10 @@ async function uploadBatch() {
     }
   }
 
+  let accessError;
   const errors = new Set();
   await uploadQueue(files, async (entry) => {
-    if (entry.outcome) return;
+    if (entry.outcome || accessError) return;
     try {
       showStatus(entry, "uploading");
       const result = await uploadPhoto(entry, requestUpload);
@@ -326,11 +326,13 @@ async function uploadBatch() {
       showStatus(entry, entry.outcome);
     } catch (error) {
       showStatus(entry, "failed", error.message);
-      if (!entry.receipt || [401, 403, 422].includes(error.status)) errors.add(error.message);
+      if (error.status === 401 || error.status === 403) accessError = error;
+      else if (!entry.receipt || error.status === 409 || error.status === 422) errors.add(error.message);
     }
     updateProgress();
   });
-  if (errors.size) $("feedback").textContent = [...errors].join(" ");
+  if (accessError) throw accessError;
+  $("feedback").textContent = [...errors].join(" ");
 }
 
 async function uploadPhoto(entry, requestUpload) {
@@ -365,21 +367,18 @@ async function uploadPhoto(entry, requestUpload) {
   return complete();
 }
 
-function uploadSummary() {
+function uploadSummary(incomplete = "failed") {
   const counts = { uploaded: 0, duplicate: 0, failed: 0 };
   for (const entry of files) counts[entry.outcome || "failed"]++;
   const { uploaded, duplicate, failed } = counts;
   const skipped = duplicate ? `${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped` : "";
-  const heading = $("photos-heading");
-  if (failed) {
-    heading.textContent = `${failed} photo${failed === 1 ? "" : "s"} failed`;
-    $("upload-summary").textContent = [uploaded && `${uploaded} uploaded`, skipped].filter(Boolean).join(" · ");
-  } else if (uploaded) {
-    heading.textContent = `${uploaded} photo${uploaded === 1 ? "" : "s"} uploaded`;
-    $("upload-summary").textContent = skipped;
-  } else {
-    heading.textContent = skipped;
-  }
+  const count = failed || uploaded;
+  const result = failed ? incomplete : "uploaded";
+  $("photos-heading").textContent = count ? `${count} photo${count === 1 ? "" : "s"} ${result}` : skipped;
+  const summary = [];
+  if (failed && uploaded) summary.push(`${uploaded} uploaded`);
+  if (count && skipped) summary.push(skipped);
+  $("upload-summary").textContent = summary.join(" · ");
 }
 
 $("sign-out").onclick = async () => {
