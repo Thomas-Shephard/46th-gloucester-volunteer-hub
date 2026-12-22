@@ -3,6 +3,7 @@
 __pycache__/
 .wrangler/
 node_modules/
+/public/assets/exif-reader.js
 python_modules/
 .dev.vars*
 .env*
