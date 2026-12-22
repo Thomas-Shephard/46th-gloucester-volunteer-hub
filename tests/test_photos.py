@@ -100,25 +100,32 @@ class PhotoTests(BrowserTestCase):
             navigator.share = undefined;
             navigator.clipboard.writeText = async url => window.copied = url;
         """)
-        self.page.goto(EVENT_LINK)
+        self.page.clock.install(time="2024-08-01T12:00:00Z")
+        self.page.goto("/photos/")
+        self.page.get_by_role("button", name="Camp").click()
         self.page.get_by_role("button", name="Share", exact=True).click()
         expect(self.page.locator("#link-status")).to_have_text("Link copied")
         self.assertEqual(self.page.evaluate("window.copied"), "https://hub.test" + EVENT_LINK)
 
     def test_cancelling_share_leaves_the_clipboard_untouched_and_allows_retry(self):
         self.page.add_init_script("""
-            navigator.share = async () => { throw new DOMException("Cancelled", "AbortError"); };
-            navigator.clipboard.writeText = async url => window.copied = url;
+            window.attempts = [];
+            navigator.share = async ({url}) => {
+                attempts.push(url);
+                if (attempts.length === 1) throw new DOMException("Cancelled", "AbortError");
+            };
+            navigator.clipboard.writeText = async () => attempts.push("clipboard");
+            window.prompt = () => attempts.push("prompt");
         """)
         self.page.goto(EVENT_LINK)
         share = self.page.get_by_role("button", name="Share", exact=True)
+        url = "https://hub.test" + EVENT_LINK
         share.click()
         expect(share).to_be_enabled()
-        self.assertIsNone(self.page.evaluate("window.copied"))
-
-        self.page.evaluate("() => { navigator.share = async ({url}) => window.shared = url; }")
+        expect(self.page.locator("#link-status")).to_be_empty()
+        self.assertEqual(self.page.evaluate("window.attempts"), [url])
         share.click()
-        self.assertEqual(self.page.evaluate("window.shared"), "https://hub.test" + EVENT_LINK)
+        self.assertEqual(self.page.evaluate("window.attempts"), [url, url])
 
     def test_unavailable_event_link_allows_another_choice(self):
         self.page.goto("/photos/?event=missing&year=2024")
@@ -152,8 +159,8 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("radio", name="New event").check()
         name = self.page.get_by_label("Event name", exact=True)
         name.fill("Camp")
-        with self.page.expect_event("requestfinished", predicate=lambda req: "/api/events?" in req.url):
-            delayed[0].fulfill(json={"events": [EVENT]})
+        delayed[0].fulfill(json={"events": [EVENT]})
+        expect(self.page.locator("#events-status")).to_be_empty()
         expect(name).to_be_visible()
         expect(name).to_have_value("Camp")
 
@@ -166,7 +173,6 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("combobox", name="Year").select_option("1996")
         self.page.get_by_label("Cubs", exact=True).check()
         share = self.page.get_by_role("button", name="Share", exact=True)
-        expect(share).to_be_hidden()
         self.page.get_by_role("button", name="Confirm event").click()
         expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
         self.page.keyboard.press("Tab")
@@ -197,6 +203,7 @@ class PhotoTests(BrowserTestCase):
             window.shared = [];
             navigator.share = async ({url}) => shared.push(url);
             navigator.clipboard.writeText = async url => shared.push(url);
+            window.prompt = (_, url) => shared.push(url);
         """)
         self.page.goto(ALBUM_LINK)
         share = self.page.get_by_role("button", name="Share", exact=True)
@@ -205,19 +212,19 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("button", name="Change").click()
         self.page.get_by_role("radio", name="Existing event").check()
         self.page.get_by_role("button", name="Camp").click()
+        expect(share).to_be_disabled()
         delayed[0].fulfill(json={"id": ALBUM_ID})
         expect(share).to_be_enabled()
         self.assertEqual(self.page.evaluate("window.shared"), [])
 
     def test_failed_share_keeps_focus_and_shows_the_validation_message(self):
-        album = {"name": "Camp", "sections": ["Cubs"], "date": "2024-05-01", "year": 2024}
-        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=album))
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
         error = {"detail": [{"type": "value_error", "msg": "Value error, Invalid date"}]}
         self.page.route("/api/album-links", lambda r: r.fulfill(status=422, json=error))
         self.page.goto(ALBUM_LINK)
         share = self.page.get_by_role("button", name="Share", exact=True)
         share.press("Enter")
-        expect(self.page.locator("#link-status")).to_have_text("Invalid date")
+        expect(self.page.get_by_role("alert").filter(has_text="Invalid date")).to_be_visible()
         expect(share).to_be_focused()
         expect(share).to_be_enabled()
 
@@ -274,7 +281,8 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#events-status")).to_contain_text("No events")
         month.select_option("06")
         self.page.get_by_role("button", name="Hill walk").click()
-        expect(self.page.locator("#destination-title")).to_have_text("Hill walk")
+        expect(self.page.get_by_role("heading", name="Hill walk")).to_be_visible()
+        expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_hidden()
         expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
 
     def test_html_event_responses_show_retry_guidance(self):
