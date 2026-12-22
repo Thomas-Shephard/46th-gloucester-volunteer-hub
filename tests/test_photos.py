@@ -122,6 +122,30 @@ class PhotoTests(BrowserTestCase):
         change.click()
         expect(row).to_contain_text("Hill walk")
 
+    def test_idle_drive_choices_refresh_before_selection(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        saved = {"existing": "first", "title": "Walk", "startsAt": "2024-06-01T00:00:00Z", "sections": []}
+        refreshed = {**saved, "existing": "second", "title": "Hill walk"}
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [refreshed]}))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [saved]}), times=1)
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [refreshed]}))
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [saved]}), times=1)
+
+        def check_refresh(panel):
+            row = self.page.locator(panel).get_by_role("button")
+            expect(row).to_contain_text("Walk")
+            self.page.clock.fast_forward(61 * 60 * 1000)
+            row.click()
+            expect(row).to_contain_text("Hill walk")
+            expect(self.page.locator("#destination-summary")).to_be_hidden()
+
+        self.page.goto("/photos/")
+        check_refresh("#events")
+        self.page.get_by_role("radio", name="New event").check()
+        self.page.get_by_label("Cubs", exact=True).check()
+        self.page.locator("#album-date").fill("2024-06-01")
+        check_refresh("#matching-events")
+
     def test_year_only_matches_offer_existing_and_separate_events(self):
         match = {
             "existing": "ticket",
@@ -186,7 +210,7 @@ class PhotoTests(BrowserTestCase):
         self.page.keyboard.press("Tab")
         expect(self.page.get_by_role("combobox", name="Year")).to_be_focused()
 
-    def test_new_album_filters_sections_and_refreshes_after_leaving_drive_match(self):
+    def test_new_album_filters_sections_and_reuses_recent_matches(self):
         calls = []
 
         def matches(route):
@@ -235,7 +259,7 @@ class PhotoTests(BrowserTestCase):
         back.click()
         self.page.locator("#matching-events").get_by_text("Walk").click()
         expect(back).to_be_focused()
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
 
     def test_browsing_months_waits_for_a_date_before_searching(self):
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": []}))

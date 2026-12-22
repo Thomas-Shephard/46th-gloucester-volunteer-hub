@@ -72,7 +72,8 @@ export function createPicker(config, onChange) {
     onChange();
   }
 
-  function showSummary(choice) {
+  function showSummary(choice, request) {
+    if (choice.existing && Date.now() >= request.refreshAt) return showMode();
     touched.clear();
     selectDestination(choice);
     $("destination-summary").hidden = false;
@@ -156,7 +157,7 @@ export function createPicker(config, onChange) {
       const button = eventRow(event, start);
       button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
-      button.onclick = () => showSummary({ ...event, year });
+      button.onclick = () => showSummary({ ...event, year }, eventRequest);
       list.append(button);
     }
     filterEvents();
@@ -305,10 +306,7 @@ export function createPicker(config, onChange) {
       const shared = match.sections.some((name) => name === "Whole Group" || sections.includes(name));
       if (!wholeGroup && match.sections.length && !shared) continue;
       const button = eventRow(match, match.startsAt ? new Date(match.startsAt) : null);
-      button.onclick = () => {
-        if (match.existing) lookup = null;
-        showSummary(match);
-      };
+      button.onclick = () => showSummary(match, lookup);
       matchingEvents.append(button);
     }
     const count = matchingEvents.childElementCount;
