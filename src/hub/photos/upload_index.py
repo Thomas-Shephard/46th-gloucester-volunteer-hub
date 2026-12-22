@@ -97,18 +97,21 @@ MATCHING_FILES = """
 """
 
 
-async def find_photo(request: Request, root_id: str, sha256: str, original_sha256: str | None) -> dict | None:
+async def find_photo(
+    request: Request, root_id: str, sha256: str, original_sha256: str | None, *, exclude: str = ""
+) -> dict | None:
     return await query(
         request,
         f"""
         SELECT file_id, reservation_owner, sha256, stored_size
-        FROM photos WHERE root_id = ?1 AND file_id IN ({MATCHING_FILES})
+        FROM photos WHERE root_id = ?1 AND file_id IN ({MATCHING_FILES}) AND file_id <> ?4
         ORDER BY reservation_owner IS NULL DESC, sha256 = ?2 DESC
         LIMIT 1
         """,
         root_id,
         sha256,
         original_sha256 or sha256,
+        exclude,
     )
 
 
@@ -119,7 +122,8 @@ async def reserve_photo(
     file_id: str,
     owner: str,
     original_sha256: str | None = None,
-    size: int = 0,
+    *,
+    size: int,
 ) -> str | None:
     row = await query(
         request,
@@ -127,7 +131,7 @@ async def reserve_photo(
         INSERT INTO photos (
             root_id, sha256, original_sha256, file_id, reservation_owner, stored_size, expires_at
         )
-        SELECT ?1, ?2, nullif(?3, ''), ?4, ?5, nullif(?6, 0), unixepoch() + ?7
+        SELECT ?1, ?2, nullif(?3, ''), ?4, ?5, ?6, unixepoch() + ?7
         WHERE NOT EXISTS (SELECT 1 FROM ({MATCHING_FILES}) WHERE file_id <> ?4)
         ON CONFLICT (root_id, file_id) DO UPDATE SET
             reservation_owner = excluded.reservation_owner,
@@ -239,13 +243,15 @@ async def confirm_upload(
         request,
         """
         SELECT original_sha256 FROM photos
-        WHERE root_id = ? AND file_id = ? AND sha256 = ? AND upload_token = ? AND stored_size = ?
+        WHERE root_id = ? AND file_id = ? AND sha256 = ? AND upload_token = ?
+          AND stored_size = ? AND upload_album_id = ?
         """,
         root_id,
         file_id,
         sha256,
         token,
         size,
+        album_id,
     )
     if not already_confirmed:
         raise HTTPException(409, "Could not verify this upload. Please check the album before retrying.")
