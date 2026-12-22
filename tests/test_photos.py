@@ -614,34 +614,44 @@ class PhotoTests(BrowserTestCase):
                 expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
                 expect(self.page.locator("#destination-details")).to_contain_text("Cubs · 1 May 2024")
 
-    def test_jpeg_and_png_are_redrawn_upright_with_only_capture_times(self):
-        self.page.goto("/")
+    def assert_capture_metadata(self, jpeg):
+        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        self.assertIn(b"2025:06:23 13:42:20", jpeg)
+        self.assertIn(b"+01:00", jpeg)
+        self.assertNotIn(bytes.fromhex("01120003"), jpeg)
+        self.assertNotIn(bytes.fromhex("88250004"), jpeg)
+        self.assertNotIn(b"PRIVATE", jpeg)
+        self.assertNotIn(b"TEST", jpeg)
+
+    def test_jpeg_and_png_uploads_are_upright_with_only_capture_times(self):
+        self.config["extensions"] = [".jpg", ".png"]
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.goto(EVENT_LINK)
         for ext in ("jpg", "png"):
-            source = (Path(__file__).parent / "fixtures" / f"metadata.{ext}").read_bytes()
             with self.subTest(ext=ext):
-                result = self.page.evaluate(
-                    """async ([data, ext]) => {
-                      const { preparePhoto } = await import("/photos/image.js");
-                      const file = new File([Uint8Array.from(data)], "camp." + ext);
-                      const jpeg = await preparePhoto(file);
-                      const bitmap = await createImageBitmap(jpeg);
+                self.page.locator("#files").set_input_files(
+                    Path(__file__).parent / "fixtures" / f"metadata.{ext}"
+                )
+                with self.page.expect_request("/drive") as transfer:
+                    self.upload.click()
+                expect(self.photos_heading).to_have_text("1 photo uploaded")
+                jpeg = transfer.value.post_data_buffer
+                assert jpeg is not None
+                self.assert_capture_metadata(jpeg)
+                width, height, pixel = self.page.evaluate(
+                    """async data => {
+                      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(data)]));
                       const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
                       ctx.drawImage(bitmap, 0, 0);
-                      const pixel = [...ctx.getImageData(40, 60, 1, 1).data];
-                      return [jpeg.type, bitmap.width, bitmap.height, pixel, [...new Uint8Array(await jpeg.arrayBuffer())]];
+                      return [bitmap.width, bitmap.height, [...ctx.getImageData(40, 60, 1, 1).data]];
                     }""",
-                    [list(source), ext],
+                    list(jpeg),
                 )
-                self.assertEqual(result[:3], ["image/jpeg", 80, 120])
-                red, green, blue, _ = result[3]
+                self.assertEqual((width, height), (80, 120))
+                red, green, blue, _ = pixel
                 self.assertGreater(green, max(red, blue) + 80)
-                jpeg = bytes(result[4])
-                self.assertIn(b"2025:06:23 13:42:20", jpeg)
-                self.assertIn(b"+01:00", jpeg)
-                self.assertNotIn(b"PRIVATE", jpeg)
-                self.assertNotIn(b"TEST", jpeg)
-                self.assertNotIn(bytes.fromhex("88250004"), jpeg)
-                self.assertNotIn(bytes.fromhex("01120003"), jpeg)
 
     def test_transparent_png_upload_has_a_white_background(self):
         self.page.goto("/")
@@ -685,15 +695,11 @@ class PhotoTests(BrowserTestCase):
         self.assertEqual(converted["photo"], {"name": "camp.jpg", "size": len(jpeg)})
         self.assertEqual(converted["original_sha256"], hashlib.sha256(source).hexdigest())
         self.assertEqual(converted["sha256"], hashlib.sha256(jpeg).hexdigest())
-        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
-        self.assertIn(b"2025:06:23 13:42:20", jpeg)
-        self.assertIn(b"+01:00", jpeg)
-        self.assertNotIn(bytes.fromhex("01120003"), jpeg)
-        self.assertNotIn(bytes.fromhex("88250004"), jpeg)
-        self.assertNotIn(b"PRIVATE", jpeg)
-        self.assertNotIn(b"TEST", jpeg)
+        self.assert_capture_metadata(jpeg)
 
     def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
+        walk = {**EVENT, "id": "walk", "title": "Walk"}
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT, walk]}))
         self.page.goto("/photos/")
         camp = self.page.get_by_role("button", name="Camp")
         photos = self.page.locator("#add-photos")
@@ -707,7 +713,8 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("radio", name="New event").check()
         expect(photos).to_be_hidden()
         self.page.get_by_role("radio", name="Existing event").check()
-        camp.click()
+        self.page.get_by_role("button", name="Walk").click()
+        expect(photos.get_by_role("button", name="Remove walk.png")).to_be_visible()
         expect(photos.get_by_role("button", name="Upload 1 photo")).to_be_enabled()
         photos.get_by_label("Add more").set_input_files(PHOTO)
         expect(photos.get_by_role("button", name="Upload 2 photos")).to_be_enabled()
@@ -815,10 +822,9 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         with self.page.expect_request("/api/uploads/batch") as batch:
             self.upload.click()
-        body = batch.value.post_data_json
-        assert body is not None
+        album = {"name": "Walk", "sections": ["Cubs"], "date": "2024-06-01", "year": 2024}
         self.assertEqual(
-            body.get("album"), {"name": "Walk", "sections": ["Cubs"], "date": "2024-06-01", "year": 2024}
+            batch.value.post_data_json, {"album": album, "photos": [{"name": "walk.png", "size": len(PNG)}]}
         )
         expect(self.photos_heading).to_have_text("1 photo uploaded")
         expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
@@ -859,7 +865,7 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_label("Remove walk.png").click()
         expect(self.page.get_by_label("Remove second.png")).to_be_focused()
         self.page.get_by_label("Enlarge second.png").click()
-        expect(self.page.locator("#full-photo")).to_have_attribute("alt", "second.png")
+        self.page.get_by_role("img", name="second.png", exact=True).evaluate("image => image.decode()")
         self.page.get_by_text("Close", exact=True).click()
         self.page.locator("#clear").click()
         expect(self.page.locator(".file-row")).to_have_count(0)
@@ -913,7 +919,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.feedback).to_have_text("Access denied.")
         self.assertNotIn("/api/uploads/resume", requests)
 
-    def test_failed_access_renewal_leaves_queued_photos_unprocessed(self):
+    def test_failed_access_renewal_keeps_queued_photos_pending(self):
         self.page.route(
             "/api/uploads/start",
             lambda r: r.fulfill(status=403, headers={"X-Upload-Access": "expired"}, json={}),
@@ -1182,6 +1188,7 @@ class PhotoTests(BrowserTestCase):
         self.assertCountEqual(starts, [0, 1, 1])
         self.assertCountEqual([receipt for receipt, _ in transfers], receipts)
         bodies = dict(transfers)
+        self.assertNotEqual(bodies["photo-0-attempt-1"], bodies["photo-1-attempt-1"])
         self.assertEqual(bodies["photo-1-attempt-2"], bodies["photo-1-attempt-1"])
 
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
