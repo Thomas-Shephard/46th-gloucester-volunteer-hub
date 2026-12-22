@@ -81,6 +81,10 @@ class UploadAccessTests(UploadTestCase):
                 denied = self.client.post("/api/uploads/start", json=body)
                 self.assertEqual(denied.status_code, 403)
                 self.assertEqual(denied.headers["X-Upload-Access"], "expired")
+                other_batch = upload_body(album_ticket("other"))
+                denied = self.client.post("/api/uploads/start", headers=headers, json=other_batch)
+                self.assertEqual(denied.status_code, 403)
+
                 for i in range(2):
                     self.assertEqual(
                         self.client.post(
@@ -122,6 +126,16 @@ class FilenameTests(unittest.TestCase):
         )
 
 
+def drive_photo(file_id, checksum, token):
+    return {
+        "id": file_id,
+        "parents": ["folder"],
+        "sha256Checksum": checksum,
+        "size": "10",
+        "appProperties": {"uploadToken": token},
+    }
+
+
 class IndexedPhotoTests(IndexTestCase):
     async def test_index_rechecks_drive_content_and_location(self):
         self.db.execute(
@@ -135,6 +149,7 @@ class IndexedPhotoTests(IndexTestCase):
             "trashed": False,
         }
         for changes in [
+            {"id": "other-file"},
             {"size": "11"},
             {"sha256Checksum": "b" * 64},
             {"trashed": True},
@@ -153,13 +168,7 @@ class IndexedPhotoTests(IndexTestCase):
         token = await self.begin_upload("one", "first", 10, owner="a")
         await idx.reserve_photo(self.request, ROOT, "second", "two", "b", "other", size=8)
         self.db.execute("UPDATE photos SET expires_at = 0")
-        file = {
-            "id": "one",
-            "parents": ["folder"],
-            "sha256Checksum": "first",
-            "size": "10",
-            "appProperties": {"uploadToken": token},
-        }
+        file = drive_photo("one", "first", token)
 
         with (
             patch.object(drive, "request_json", side_effect=HTTPException(409)),
@@ -167,6 +176,7 @@ class IndexedPhotoTests(IndexTestCase):
         ):
             await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
         self.assertEqual(conflict.exception.status_code, 409)
+        self.assertIn("group admin", conflict.exception.detail)
 
         with patch.object(drive, "request_json", side_effect=[HTTPException(409), file]):
             result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
@@ -180,14 +190,10 @@ class IndexedPhotoTests(IndexTestCase):
         await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", size=10)
         token = await self.begin_upload("file", "same", 10, owner="a")
         self.db.execute("UPDATE photos SET expires_at = 0")
-        await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", size=10)
-        file = {
-            "id": "file",
-            "parents": ["folder"],
-            "sha256Checksum": "same",
-            "size": "10",
-            "appProperties": {"uploadToken": token},
-        }
+        self.assertEqual(
+            await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", size=10), "file"
+        )
+        file = drive_photo("file", "same", token)
         with (
             patch.object(drive, "request_json", return_value=file),
             patch.object(drive, "new_id", return_value="fresh"),
@@ -204,13 +210,7 @@ class IndexedPhotoTests(IndexTestCase):
         await idx.reserve_photo(self.request, ROOT, "first", "one", "b", "new", size=10)
         await idx.reserve_photo(self.request, ROOT, "second", "two", "c", "other", size=8)
         self.db.execute("UPDATE photos SET expires_at = 0")
-        file = {
-            "id": "one",
-            "parents": ["folder"],
-            "sha256Checksum": "first",
-            "size": "10",
-            "appProperties": {"uploadToken": token},
-        }
+        file = drive_photo("one", "first", token)
 
         with (
             patch.object(drive, "request_json", side_effect=[HTTPException(409), file, HTTPException(409)]),
@@ -230,13 +230,7 @@ class IndexedPhotoTests(IndexTestCase):
         self.db.execute("UPDATE photos SET expires_at = 0")
         await idx.reserve_photo(self.request, ROOT, "second", "file", "b", "original", size=8)
         second = await self.begin_upload("file", "second", 8, owner="b")
-        file = {
-            "id": "file",
-            "parents": ["folder"],
-            "sha256Checksum": "first",
-            "size": "10",
-            "appProperties": {"uploadToken": token},
-        }
+        file = drive_photo("file", "first", token)
         with (
             patch.object(drive, "verify_folder", return_value={}),
             patch.object(drive, "request_json") as remote,
@@ -316,9 +310,10 @@ class UploadWorkflowTests(UploadTestCase):
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 409)
             self.assertEqual(upload.await_count, 2)
 
-    def test_completion_requires_matching_size_hash_and_parent(self):
+    def test_completion_requires_matching_file_id_size_hash_and_parent(self):
         _, receipt, good = self.start_upload()
         for changes in [
+            {"id": "other-file"},
             {"appProperties": {}},
             {"size": "11"},
             {"sha256Checksum": "b" * 64},
