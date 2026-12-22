@@ -93,8 +93,7 @@
       </section>
       <section id="add-photos" aria-labelledby="photos-heading" hidden>
         <div class="file-heading">
-          <h2 id="photos-heading">Add photos</h2>
-          <strong id="upload-percent" aria-hidden="true"></strong>
+          <h2 id="photos-heading" aria-live="polite">Add photos</h2>
           <label id="dropzone" class="dropzone">
             <input id="files" type="file" accept=".jpg,.jpeg,.png,.heic,.heif" multiple>
             <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -107,7 +106,8 @@
           <progress id="progress-bar" max="100" value="0" aria-labelledby="photos-heading" aria-describedby="progress-label"></progress>
           <span id="progress-label"></span>
         </div>
-        <div id="feedback" role="status"></div>
+        <div id="upload-summary" class="muted" role="status"></div>
+        <div id="feedback" role="alert"></div>
         <div id="file-list" class="file-list"></div>
         <button id="upload" class="primary" type="button" hidden>Upload photos</button>
         <dialog id="photo-viewer" aria-label="Photo preview">

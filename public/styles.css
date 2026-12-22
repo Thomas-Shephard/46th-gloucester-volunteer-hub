@@ -737,14 +737,8 @@ label.text-button {
 #upload {
   margin-top: 16px;
 }
-#feedback[role="status"]:not(:empty) {
+#upload-summary:not(:empty) {
   margin-top: 4px;
-  color: var(--muted);
-}
-#upload-percent {
-  color: var(--link);
-  font-size: 1.125rem;
-  font-variant-numeric: tabular-nums;
 }
 #overall-progress {
   display: grid;

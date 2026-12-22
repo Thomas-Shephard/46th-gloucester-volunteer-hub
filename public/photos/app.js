@@ -12,11 +12,6 @@ let uploading = false;
 let signingOut = false;
 let repeatedPhotos = 0;
 
-function feedback(text = "", error = false) {
-  $("feedback").role = error ? "alert" : "status";
-  $("feedback").textContent = text;
-}
-
 async function start() {
   try {
     config = await api("/api/config");
@@ -45,7 +40,6 @@ function updateProgress() {
   if (!uploading) return;
   const { percent, done } = batchProgress(files);
   $("progress-bar").value = percent;
-  $("upload-percent").textContent = percent + "%";
   $("progress-label").textContent = `${done} of ${files.length} complete`;
 }
 
@@ -59,21 +53,18 @@ function updateControls() {
   const count = `${files.length} photo${files.length === 1 ? "" : "s"}`;
   const heading = $("photos-heading");
   if (uploading) heading.textContent = "Uploading photos";
-  else if (albumTicket) heading.textContent = complete ? "Upload complete" : "Upload incomplete";
-  else heading.textContent = files.length ? "Selected photos" : "Add photos";
+  else if (!albumTicket) heading.textContent = files.length ? "Selected photos" : "Add photos";
 
   $("overall-progress").hidden = !uploading;
-  $("upload-percent").hidden = !uploading;
   $("clear").hidden = !files.length || uploading;
   $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
   $("dropzone").className = files.length ? "text-button" : "dropzone";
   $("files").disabled = locked || !config.uploads_enabled;
   $("dropzone").hidden = locked || !config.uploads_enabled;
   for (const button of document.querySelectorAll(".remove")) button.hidden = locked;
-  $("clear").textContent = albumTicket ? "Start another upload" : "Clear";
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
-  $("upload").textContent = albumTicket ? "Retry failed photos" : "Upload " + count;
+  $("upload").textContent = albumTicket ? "Retry" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
   $("album-link").hidden = !picker.selected?.folder_url;
   if (picker.selected?.folder_url) $("album-link").href = picker.selected.folder_url;
@@ -135,13 +126,14 @@ function clearSelection() {
   if (uploading) return;
   files.forEach(removeRow);
   files = [];
+  $("upload-summary").textContent = "";
   repeatedPhotos = 0;
   albumTicket = null;
 }
 
 function selectionChanged() {
   if (!picker.selected && albumTicket) clearSelection();
-  feedback();
+  $("feedback").textContent = "";
   updateControls();
 }
 
@@ -165,11 +157,9 @@ function addFiles(incoming) {
   }
   selectionChanged();
   if (skipped)
-    feedback(
+    $("feedback").textContent =
       `Skipped ${skipped} file(s). Choose up to ${config.max_files} JPEG, PNG, HEIC or HEIF photos, ` +
-        `each up to ${config.max_file_bytes / 1048576} MiB.`,
-      true,
-    );
+      `each up to ${config.max_file_bytes / 1048576} MiB.`;
   makeThumbnails();
 }
 
@@ -179,7 +169,7 @@ async function makeThumbnails() {
   makingThumbnails = true;
   try {
     while (true) {
-      const entry = files.find((file) => file.outcome !== "uploaded" && file.preview === undefined);
+      const entry = files.find((file) => !file.outcome && file.preview === undefined);
       if (!entry) break;
       try {
         const { photoPreview } = await import("./image.js");
@@ -218,7 +208,8 @@ dropzone.ondrop = (event) => {
 $("upload").onclick = async () => {
   if (uploading || signingOut) return;
   uploading = true;
-  feedback();
+  $("upload-summary").textContent = "";
+  $("feedback").textContent = "";
   updateControls();
 
   let lock;
@@ -234,8 +225,9 @@ $("upload").onclick = async () => {
   try {
     await uploadBatch();
   } catch (error) {
-    feedback(error.message, true);
+    $("feedback").textContent = error.message;
   } finally {
+    if (albumTicket) uploadSummary();
     uploading = false;
     document.removeEventListener("visibilitychange", keepAwake);
     lock?.then((sentinel) => sentinel?.release());
@@ -320,11 +312,11 @@ async function uploadBatch() {
       showStatus(entry, entry.outcome);
     } catch (error) {
       showStatus(entry, "failed", error.message);
-      errors.add(error.message);
+      if (!entry.receipt || [401, 403, 422].includes(error.status)) errors.add(error.message);
     }
     updateProgress();
   });
-  uploadSummary(errors);
+  if (errors.size) $("feedback").textContent = [...errors].join(" ");
 }
 
 async function uploadPhoto(entry, index, requestUpload) {
@@ -335,6 +327,7 @@ async function uploadPhoto(entry, index, requestUpload) {
       return await complete();
     } catch (error) {
       if (error.status !== 409) throw error;
+      entry.receipt = null;
     }
   }
   const { preparePhoto } = await import("./image.js");
@@ -358,18 +351,24 @@ async function uploadPhoto(entry, index, requestUpload) {
   return complete();
 }
 
-function uploadSummary(errors) {
+function uploadSummary() {
   const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
   for (const entry of files) {
     counts[entry.outcome || "failed"]++;
-    if (entry.outcome === "uploaded") removeRow(entry);
+    if (entry.outcome) removeRow(entry);
   }
   const { uploaded, duplicate, failed } = counts;
-  const messages = [];
-  if (uploaded) messages.push(`${uploaded} photo${uploaded === 1 ? "" : "s"} uploaded.`);
-  if (duplicate) messages.push(`${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped.`);
-  if (failed) messages.push(`${failed} failed.`, ...errors);
-  feedback(messages.join(" "), !!failed);
+  const skipped = duplicate ? `${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped` : "";
+  const heading = $("photos-heading");
+  if (failed) {
+    heading.textContent = `${failed} photo${failed === 1 ? "" : "s"} failed`;
+    $("upload-summary").textContent = [uploaded && `${uploaded} uploaded`, skipped].filter(Boolean).join(" · ");
+  } else if (uploaded) {
+    heading.textContent = `${uploaded} photo${uploaded === 1 ? "" : "s"} uploaded`;
+    $("upload-summary").textContent = skipped;
+  } else {
+    heading.textContent = skipped;
+  }
 }
 
 $("sign-out").onclick = async () => {
