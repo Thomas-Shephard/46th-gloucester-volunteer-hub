@@ -51,6 +51,7 @@ function updateProgress() {
 }
 
 function updateControls() {
+  $("add-photos").hidden = !picker.selected;
   const locked = uploading || !!albumTicket;
   document.querySelector(".destination-actions").hidden = locked;
   const complete = files.every((entry) => entry.outcome);

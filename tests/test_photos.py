@@ -598,15 +598,22 @@ class PhotoTests(BrowserTestCase):
         }""")
         self.assertEqual(pixel, [255, 255, 255, 255])
 
-    def test_switching_back_to_events_requires_a_fresh_selection(self):
-        self.page.goto(EVENT_LINK)
-        self.page.locator("#change-destination").click()
-        self.page.locator("#files").set_input_files(PHOTO)
+    def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
+        self.page.goto("/photos/")
+        camp = self.page.get_by_role("button", name="Camp")
+        photos = self.page.get_by_role("region", name="Add photos")
+        expect(camp).to_be_visible()
+        expect(photos).to_be_hidden()
+        camp.click()
+        expect(photos).to_be_visible()
+        self.page.get_by_label("Choose photos").set_input_files(PHOTO)
+        self.page.get_by_role("button", name="Change").click()
+        expect(photos).to_be_hidden()
         self.page.get_by_role("radio", name="New event").check()
+        expect(photos).to_be_hidden()
         self.page.get_by_role("radio", name="Existing event").check()
-        expect(self.upload).to_be_disabled()
-        self.page.locator(".event").click()
-        expect(self.upload).to_be_enabled()
+        camp.click()
+        expect(photos.get_by_role("button", name="Upload 1 photo")).to_be_enabled()
 
     def test_future_event_opens_at_start_without_reloading(self):
         self.page.clock.install(time="2024-06-30T23:29:00Z")
@@ -621,7 +628,7 @@ class PhotoTests(BrowserTestCase):
 
     def test_unavailable_uploads_explain_why_files_cannot_be_selected(self):
         self.config["uploads_enabled"] = False
-        self.page.goto("/photos/")
+        self.page.goto(EVENT_LINK)
         expect(self.page.locator("#uploads-disabled")).to_be_visible()
         expect(self.page.locator("#files")).to_be_disabled()
         expect(self.page.locator("#dropzone")).to_be_hidden()
