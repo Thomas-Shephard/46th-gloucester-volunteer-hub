@@ -51,8 +51,6 @@ async def run_one(request):
     try:
         if attempt <= MAX_ATTEMPTS:
             await rename(request, job)
-    except drive.OutsideArchive:
-        pass
     except DailyLimit:
         db = request.scope["env"].UPLOADS
         pause = db.prepare(

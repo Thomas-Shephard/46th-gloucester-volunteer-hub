@@ -94,11 +94,13 @@ class CaptionTests(IndexTestCase):
         self.assertIsNone(self.job())
         self.drive.assert_awaited_once()
 
-    async def test_album_moved_outside_archive_skips_captioning(self):
+    async def test_album_outside_archive_never_fetches_a_thumbnail(self):
         self.db.execute("UPDATE photos SET upload_album_id = 'album'")
         self.file["parents"] = ["album"]
-        self.drive.side_effect = [self.file, {"parents": ["other-drive"]}, {"parents": []}]
-        await captions.run_one(self.request)
+        for _ in range(captions.MAX_ATTEMPTS):
+            self.db.execute("UPDATE caption_jobs SET due_at = 0")
+            self.drive.side_effect = [self.file, {"parents": ["other-drive"]}, {"parents": []}]
+            await captions.run_one(self.request)
         self.assertIsNone(self.job())
         self.http.assert_not_awaited()
 
