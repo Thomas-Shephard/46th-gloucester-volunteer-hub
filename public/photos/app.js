@@ -42,9 +42,7 @@ async function start() {
 }
 
 function updateProgress() {
-  $("upload-guidance").hidden = !uploading;
-  $("overall-progress").hidden = !files.length || (!uploading && !albumTicket);
-  if ($("overall-progress").hidden) return;
+  if (!uploading) return;
   const { percent, done } = batchProgress(files);
   $("progress-bar").value = percent;
   $("progress-label").textContent = `${percent}% · ${done} of ${files.length} complete`;
@@ -58,19 +56,24 @@ function updateControls() {
   window.onbeforeunload = uploading || !complete ? warnBeforeLeaving : null;
 
   const count = `${files.length} photo${files.length === 1 ? "" : "s"}`;
-  $("file-heading").hidden = !files.length;
-  $("file-count").textContent = count;
+  const heading = $("photos-heading");
+  if (uploading) heading.textContent = "Uploading photos";
+  else if (albumTicket) heading.textContent = complete ? "Upload complete" : "Upload incomplete";
+  else heading.textContent = files.length ? "Selected photos" : "Add photos";
+
+  $("overall-progress").hidden = !uploading;
+  $("clear").hidden = !files.length || uploading;
+  $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
+  $("dropzone").classList.toggle("compact", files.length > 0);
   $("files").disabled = locked || !config.uploads_enabled;
-  $("dropzone").hidden = !!albumTicket || !config.uploads_enabled;
-  $("file-list").classList.toggle("locked", !!albumTicket);
-  $("clear").textContent = albumTicket ? "Start another upload" : "Clear selection";
-  $("upload").hidden = !config.uploads_enabled || complete;
-  $("upload").disabled = $("upload").hidden || uploading || signingOut || !picker.selected || picker.future;
-  const action = albumTicket ? "Retry failed photos" : "Upload " + count;
-  $("upload").textContent = uploading ? "Uploading..." : action;
+  $("dropzone").hidden = locked || !config.uploads_enabled;
+  for (const button of document.querySelectorAll(".remove")) button.hidden = locked;
+  $("clear").textContent = albumTicket ? "Start another upload" : "Clear";
+  $("upload").hidden = uploading || !config.uploads_enabled || complete;
+  $("upload").disabled = $("upload").hidden || signingOut || !picker.selected || picker.future;
+  $("upload").textContent = albumTicket ? "Retry failed photos" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
-  $("clear").disabled = uploading;
-  for (const button of document.querySelectorAll(".remove")) button.disabled = locked;
+  $("album-link").hidden = uploading || !files.some((entry) => entry.outcome);
 
   updateProgress();
 }
@@ -132,8 +135,8 @@ function clearSelection() {
   files = [];
   repeatedPhotos = 0;
   albumTicket = null;
-  $("album-link").hidden = true;
   selectionChanged();
+  $("files").focus();
 }
 
 function selectionChanged() {
@@ -176,7 +179,7 @@ async function makeThumbnails() {
   try {
     // Keep only small previews and decode one original at a time.
     while (!uploading) {
-      const entry = files.find((file) => file.preview === undefined);
+      const entry = files.find((file) => !file.outcome && file.preview === undefined);
       if (!entry) break;
       try {
         const { photoPreview } = await import("./image.js");
@@ -196,7 +199,7 @@ $("files").onchange = (e) => {
   e.target.value = "";
 };
 $("clear").onclick = clearSelection;
-const dropzone = $("dropzone");
+const dropzone = $("add-photos");
 dropzone.ondragover = (event) => {
   event.preventDefault();
   dropzone.classList.add("dragging");
@@ -211,6 +214,7 @@ dropzone.ondrop = (event) => {
 $("upload").onclick = async () => {
   if (uploading || signingOut) return;
   uploading = true;
+  feedback();
   updateControls();
 
   let lock;
@@ -249,7 +253,6 @@ function duplicateStatus(result) {
 }
 
 async function prepareBatch() {
-  feedback("Preparing photos...");
   await uploadQueue(files, async (entry) => {
     entry.sha256 ??= await photoHash(entry.file);
   });
@@ -283,7 +286,6 @@ async function uploadBatch() {
     return result.access;
   }
 
-  if (albumTicket) feedback("Checking upload access...");
   let access = albumTicket ? renewAccess() : prepareBatch();
   await access;
 
@@ -303,13 +305,13 @@ async function uploadBatch() {
   await uploadQueue(files, async (entry, index) => {
     if (entry.outcome) return;
     try {
-      entry.detail.textContent = "Preparing...";
+      entry.row.classList.remove("attention");
+      entry.detail.textContent = "";
       const result = await uploadPhoto(entry, index, requestUpload);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
-      entry.detail.replaceChildren(result.duplicate ? duplicateStatus(result) : "Uploaded and verified");
+      if (result.duplicate) entry.detail.replaceChildren(duplicateStatus(result));
       $("album-link").href = result.folder_url;
-      $("album-link").hidden = false;
     } catch (error) {
       entry.detail.textContent = error.message;
     }
@@ -346,17 +348,19 @@ async function uploadPhoto(entry, index, requestUpload) {
   await sendPhoto(session.url, copy, (fraction) => {
     entry.progress = fraction;
     updateProgress();
-    entry.detail.textContent = `Uploading ${Math.round(100 * fraction)}%`;
   });
-  entry.detail.textContent = "Verifying...";
   return complete();
 }
 
 function uploadSummary() {
   const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
-  for (const { outcome } of files) counts[outcome || "failed"]++;
+  for (const entry of files) {
+    counts[entry.outcome || "failed"]++;
+    if (entry.outcome === "uploaded") removeRow(entry);
+  }
   const { uploaded, duplicate, failed } = counts;
-  const messages = [`${uploaded} uploaded.`];
+  const messages = [];
+  if (uploaded) messages.push(`${uploaded} photo${uploaded === 1 ? "" : "s"} uploaded.`);
   if (duplicate) messages.push(`${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped.`);
   if (failed) messages.push(`${failed} failed.`);
   feedback(messages.join(" "), !!failed);

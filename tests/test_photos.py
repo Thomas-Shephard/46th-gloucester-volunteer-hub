@@ -601,7 +601,7 @@ class PhotoTests(BrowserTestCase):
     def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
         self.page.goto("/photos/")
         camp = self.page.get_by_role("button", name="Camp")
-        photos = self.page.get_by_role("region", name="Add photos")
+        photos = self.page.locator("#add-photos")
         expect(camp).to_be_visible()
         expect(photos).to_be_hidden()
         camp.click()
@@ -614,6 +614,10 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("radio", name="Existing event").check()
         camp.click()
         expect(photos.get_by_role("button", name="Upload 1 photo")).to_be_enabled()
+        photos.get_by_label("Add more").set_input_files(PHOTO)
+        expect(photos.get_by_role("button", name="Upload 2 photos")).to_be_enabled()
+        photos.get_by_role("button", name="Clear").click()
+        expect(photos.get_by_label("Choose photos")).to_be_focused()
 
     def test_future_event_opens_at_start_without_reloading(self):
         self.page.clock.install(time="2024-06-30T23:29:00Z")
@@ -781,6 +785,7 @@ class PhotoTests(BrowserTestCase):
         self.upload.click()
         guidance = self.page.locator("#upload-guidance")
         expect(guidance).to_be_visible()
+        expect(self.page.get_by_role("progressbar")).to_be_visible()
         self.page.wait_for_function("window.failBatch !== undefined")
         self.page.evaluate("locks[0].release(); document.dispatchEvent(new Event('visibilitychange'))")
         self.page.evaluate("failBatch()")
@@ -876,8 +881,9 @@ class PhotoTests(BrowserTestCase):
         other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
         self.page.locator("#files").set_input_files([PHOTO, other])
         self.upload.click()
-        expect(self.feedback).to_have_text("1 uploaded. 1 duplicate skipped.")
-        expect(self.page.locator("#progress-label")).to_contain_text("2 of 2 complete")
+        expect(self.feedback).to_have_text("1 photo uploaded. 1 duplicate skipped.")
+        expect(self.page.get_by_role("heading", name="Upload complete", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("progressbar")).to_be_hidden()
         expect(self.upload).to_be_hidden()
         expect(self.page.get_by_role("link", name="Walk")).to_have_attribute("href", duplicate["current_url"])
 
@@ -896,11 +902,11 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
         self.upload.click()
-        expect(self.feedback).to_have_text("1 uploaded. 1 failed.")
+        expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
         with self.page.expect_request("/api/uploads/complete") as retry:
             self.page.get_by_role("button", name="Retry failed photos").click()
         self.assertEqual(retry.value.post_data_json, {"receipt": "pending"})
-        expect(self.feedback).to_have_text("2 uploaded.")
+        expect(self.feedback).to_have_text("2 photos uploaded.")
         self.assertEqual(transfers, ["PUT", "PUT"])
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
@@ -919,10 +925,10 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
         self.upload.click()
-        expect(self.feedback).to_have_text("1 uploaded. 1 failed.")
+        expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={}), times=1)
         self.upload.click()
-        expect(self.feedback).to_have_text("2 uploaded.")
+        expect(self.feedback).to_have_text("2 photos uploaded.")
         self.assertCountEqual(starts, [0, 1, 1])
 
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
@@ -938,4 +944,4 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator(".file-row")).to_have_count(0)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        expect(self.feedback).to_have_text("0 uploaded. 1 duplicate skipped.")
+        expect(self.feedback).to_have_text("1 duplicate skipped.")
