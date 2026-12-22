@@ -76,10 +76,7 @@ class UploadAccessTests(UploadTestCase):
             body = upload_body(album)
             with (
                 patch("src.hub.photos.drive.verify_folder"),
-                patch(
-                    "src.hub.photos.uploads.find_or_reserve_photo",
-                    return_value=({"verified": True, "duplicate": True}, None),
-                ),
+                patch.object(uploads, "find_or_reserve_photo", return_value=None),
             ):
                 denied = self.client.post("/api/uploads/start", json=body)
                 self.assertEqual(denied.status_code, 403)
@@ -153,10 +150,10 @@ class IndexedPhotoTests(IndexTestCase):
 
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
         await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
-        token = await self.begin_upload("file", owner="a")
+        token = await self.begin_upload("file", "first", 10, owner="a")
         self.db.execute("UPDATE photos SET expires_at = 0")
         await idx.reserve_photo(self.request, ROOT, "second", "file", "b", "original", 8)
-        second = await self.begin_upload("file", owner="b")
+        second = await self.begin_upload("file", "second", 8, owner="b")
         file = {
             "id": "file",
             "parents": ["folder"],
@@ -174,7 +171,7 @@ class IndexedPhotoTests(IndexTestCase):
                     await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
             remote.return_value = file
             result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
-            self.assertTrue(result[0]["duplicate"])
+            self.assertIsNone(result)
         with self.assertRaises(HTTPException):
             await idx.confirm_upload(self.request, ROOT, "second", "file", second, 8, "folder")
         row = self.db.execute(
@@ -206,6 +203,23 @@ class UploadWorkflowTests(UploadTestCase):
             ):
                 self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 409)
                 self.assertIsNotNone(self.db.execute("SELECT reservation_owner FROM photos").fetchone()[0])
+
+    def test_start_rejects_a_reservation_changed_while_waiting_for_drive(self):
+        body = {**upload_body(album_ticket()), "original_sha256": "b" * 64}
+
+        async def start_session(*args):
+            self.db.execute("UPDATE photos SET sha256 = ?, stored_size = ?", ("c" * 64, 8))
+            return UPLOAD_URL
+
+        with (
+            patch.object(drive, "verify_folder"),
+            patch.object(drive, "new_id", return_value="file"),
+            patch.object(drive, "start_resumable_upload", start_session),
+        ):
+            response = self.client.post("/api/uploads/start", json=body)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIsNone(self.db.execute("SELECT token FROM upload_attempts").fetchone())
 
     def test_batch_position_accepts_only_the_same_original(self):
         body = upload_body(album_ticket())
@@ -265,7 +279,7 @@ class UploadWorkflowTests(UploadTestCase):
             first = self.client.post("/api/uploads/complete", json=receipt)
             retry = self.client.post("/api/uploads/complete", json=receipt)
 
-        self.assertTrue(first.json()["verified"])
+        self.assertEqual(first.json(), {"verified": True})
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(retry.json(), first.json())
 
@@ -354,7 +368,7 @@ class DuplicateTests(UploadTestCase):
         original, stored = "a" * 64, "b" * 64
         await idx.reserve_photo(self.request, ROOT, stored, "file", "owner", original, 7)
         await idx.confirm_upload(
-            self.request, ROOT, stored, "file", await self.begin_upload("file", "old"), 7, "old"
+            self.request, ROOT, stored, "file", await self.begin_upload("file", stored, 7, "old"), 7, "old"
         )
         file = {"id": "file", "size": "7", "sha256Checksum": stored, "parents": ["old"]}
         self.enterContext(patch("src.hub.photos.drive.verify_folder", return_value={"name": "New"}))
