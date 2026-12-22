@@ -1,9 +1,345 @@
 from pathlib import Path
 
 from browser import BrowserTestCase
+from playwright.sync_api import expect
+
+EVENT = {
+    "id": "a&b",
+    "title": "Camp",
+    "startsAt": "2024-06-30T23:30:00Z",
+    "endsAt": "2024-07-03T12:00:00Z",
+    "sections": ["Cubs"],
+}
+SAVED = {"existing": "first", "title": "Walk", "startsAt": "2024-06-01T00:00:00Z", "sections": []}
+REFRESHED = {**SAVED, "existing": "second", "title": "Hill walk"}
 
 
 class PhotoTests(BrowserTestCase):
+    def setUp(self):
+        super().setUp()
+        self.config: dict[str, object] = {
+            "name": "Example",
+            "user": {"sub": "leader"},
+            "uploads_enabled": True,
+            "album_sections": ["Cubs", "Scouts", "Whole Group"],
+            "founding_year": 1953,
+        }
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": []}))
+        self.page.route("/api/config", lambda r: r.fulfill(json=self.config))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT]}))
+
+    def open_new_event(self):
+        self.page.goto("/photos/")
+        self.page.get_by_role("radio", name="New event").check()
+
+    def test_startup_retry_reopens_the_picker(self):
+        self.page.route("/api/config", lambda route: route.fulfill(status=503), times=1)
+        self.page.goto("/photos/")
+        self.page.get_by_role("alert").get_by_role("link", name="Try again").click()
+        expect(self.page.get_by_role("searchbox")).to_be_visible()
+
+    def test_skip_link_bypasses_photo_navigation(self):
+        self.page.goto("/photos/")
+        expect(self.page.get_by_role("heading", name="Upload photos")).to_be_visible()
+        self.page.keyboard.press("Tab")
+        self.page.keyboard.press("Enter")
+        self.page.keyboard.press("Tab")
+        expect(self.page.get_by_role("radio", name="Existing event")).to_be_focused()
+
+    def test_sign_out_can_be_retried_on_mobile(self):
+        self.page.set_viewport_size({"width": 375, "height": 667})
+        requests = []
+        self.page.route("/api/auth/logout", lambda r: r.fulfill(json={"signed_out": True}))
+        self.page.route("/api/auth/logout", requests.append, times=1)
+        self.page.goto("/photos/")
+        button = self.page.get_by_role("button", name="Sign out")
+        with self.page.expect_request("/api/auth/logout"):
+            button.click()
+        expect(button).to_be_disabled()
+        requests[0].fulfill(status=503)
+        error = self.page.get_by_role("alert").filter(has_text="Sign-out failed")
+        expect(error).to_be_in_viewport()
+        expect(button).to_be_enabled()
+        button.click()
+        expect(self.page).to_have_url("https://hub.test/")
+
+    def test_changing_year_loads_events_for_the_selected_year(self):
+        self.page.clock.install(time="2025-01-01T12:00:00Z")
+        self.page.route("**/api/events?year=2025", lambda r: r.fulfill(json={"events": []}))
+        self.page.goto("/photos/")
+        expect(self.page.locator("#events-status")).to_contain_text("No events")
+        year = self.page.get_by_role("spinbutton", name="Year")
+        year.fill("02024")
+        with self.page.expect_request("**/api/events?year=2024"):
+            year.press("Tab")
+        expect(self.page.get_by_role("button", name="Camp")).to_be_visible()
+
+    def test_event_filters_use_london_dates(self):
+        self.page.goto("/photos/")
+        self.page.get_by_role("combobox", name="Month").select_option("07")
+        expect(self.page.get_by_role("button", name="Camp")).to_contain_text("1 \u2013 3 Jul")
+        self.page.get_by_role("combobox", name="Month").select_option("06")
+        expect(self.page.get_by_role("button", name="Camp")).to_be_hidden()
+
+    def test_change_clears_the_event_warning_and_keeps_filters(self):
+        self.page.clock.install(time="2024-06-01T12:00:00Z")
+        self.page.goto("/photos/")
+        search = self.page.get_by_role("searchbox")
+        search.fill("camp")
+        month = self.page.get_by_role("combobox", name="Month")
+        month.select_option("07")
+        self.page.get_by_role("button", name="Camp").click()
+        warning = self.page.locator("#event-warning")
+        expect(warning).to_contain_text("1 July 2024")
+        self.page.get_by_role("button", name="Change").click()
+        expect(warning).to_be_empty()
+        expect(search).to_be_focused()
+        expect(search).to_have_value("camp")
+        expect(month).to_have_value("07")
+        self.page.clock.set_system_time("2024-07-01T12:00:00Z")
+        self.page.get_by_role("button", name="Camp").click()
+        expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
+        expect(warning).to_be_empty()
+
+    def test_section_and_month_filters_find_saved_events(self):
+        saved = {
+            "existing": "ticket",
+            "title": "Hill walk",
+            "startsAt": "2024-06-01T00:00:00+01:00",
+            "sections": ["Scouts"],
+        }
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT, saved]}))
+        self.page.goto("/photos/")
+        self.page.get_by_role("searchbox").fill("scouts")
+        month = self.page.get_by_role("combobox", name="Month")
+        month.select_option("07")
+        expect(self.page.locator("#events-status")).to_contain_text("No events")
+        month.select_option("06")
+        self.page.get_by_role("button", name="Hill walk").click()
+        expect(self.page.locator("#destination-title")).to_have_text("Hill walk")
+        expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
+
+    def test_html_event_responses_show_retry_guidance(self):
+        for status in (200, 502):
+            with self.subTest(status=status):
+                self.page.route(
+                    "**/api/events?*",
+                    lambda r, *, code=status: r.fulfill(
+                        status=code, content_type="text/html", body="<h1>Unavailable</h1>"
+                    ),
+                    times=1,
+                )
+                self.page.goto("/photos/")
+                expect(self.page.locator("#events-status")).to_have_text(
+                    "Something went wrong. Please try again later."
+                )
+
+    def test_missing_event_name_stays_flagged_until_corrected(self):
+        self.open_new_event()
+        name = self.page.get_by_label("Event name", exact=True)
+        name.press("Tab")
+        error = self.page.locator("#album-error")
+        expect(error).to_contain_text("Enter an event name")
+        self.page.get_by_label("Cubs", exact=True).check()
+        self.page.get_by_label("Start date").fill("2025-06-02")
+        expect(error).to_contain_text("Enter an event name")
+        expect(name).to_have_attribute("aria-invalid", "true")
+        name.fill("Camp")
+        expect(name).to_have_attribute("aria-invalid", "false")
+        expect(error).to_be_empty()
+
+    def test_back_keeps_a_dated_event_in_date_mode(self):
+        self.open_new_event()
+        cubs = self.page.get_by_label("Cubs", exact=True)
+        cubs.check()
+        date = self.page.get_by_label("Start date")
+        date.fill("2000-03-03")
+        self.page.get_by_role("link", name="Volunteer Hub").click()
+        self.page.go_back()
+        self.page.get_by_role("radio", name="New event").check()
+        expect(self.page.get_by_label("I only know the year")).not_to_be_checked()
+        cubs.check()
+        expect(date).to_be_visible()
+        expect(date).to_have_value("2000-03-03")
+
+    def test_year_only_switch_puts_the_year_next_in_tab_order(self):
+        self.open_new_event()
+        self.page.get_by_label("I only know the year").press("Space")
+        self.page.keyboard.press("Tab")
+        expect(self.page.get_by_role("combobox", name="Year")).to_be_focused()
+
+    def open_year_only_matches(self):
+        match = {"existing": "ticket", "title": "Picnic", "sections": ["Cubs"], "year": 1996}
+        self.page.route("**/api/album-matches?year=1996", lambda r: r.fulfill(json={"matches": [match]}))
+        self.open_new_event()
+        self.page.get_by_label("I only know the year").check()
+        self.page.get_by_role("combobox", name="Year").select_option("1996")
+        self.page.get_by_label("Cubs", exact=True).check()
+
+    def test_year_only_event_needs_a_name_without_a_date(self):
+        self.open_year_only_matches()
+        separate = self.page.get_by_role("button", name="Create a separate event")
+        expect(separate).to_be_disabled()
+        name = self.page.get_by_label("Event name", exact=True)
+        name.fill("1996-06-01 Summer camp")
+        expect(self.page.locator("#album-error")).to_contain_text("Leave the date out")
+        expect(separate).to_be_disabled()
+        name.fill("Summer camp")
+        separate.click()
+        expect(self.page.locator("#destination-title")).to_have_text("Summer camp")
+        expect(self.page.locator("#destination-details")).to_contain_text("1996")
+
+    def test_year_only_match_can_be_chosen_without_a_new_name(self):
+        self.open_year_only_matches()
+        self.page.get_by_label("Event name", exact=True).focus()
+        picnic = self.page.get_by_role("button", name="Picnic")
+        picnic.focus()
+        expect(self.page.locator("#album-error")).to_be_empty()
+        picnic.press("Enter")
+        change = self.page.get_by_role("button", name="Change")
+        expect(change).to_have_accessible_description("Picnic Cubs · 1996")
+        change.click()
+        expect(self.page.get_by_role("combobox", name="Year")).to_have_value("1996")
+        self.page.get_by_label("Cubs", exact=True).uncheck()
+        expect(self.page.locator("#album-matches")).to_be_hidden()
+
+    def test_browsing_months_waits_for_a_date_before_searching(self):
+        self.open_new_event()
+        self.page.get_by_label("Cubs", exact=True).check()
+        date = self.page.get_by_label("Start date", exact=True)
+        requests = []
+        self.page.on("request", requests.append)
+        date.focus()
+        date.evaluate("input => input.showPicker()")
+        self.page.keyboard.press("PageUp")
+        self.page.keyboard.press("PageUp")
+        expect(self.page.locator("#album-date:open")).to_be_visible()
+        with self.page.expect_request("**/api/album-matches?day=*") as search:
+            self.page.keyboard.press("Enter")
+        searches = [r for r in requests if "/api/album-matches?" in r.url]
+        self.assertEqual(searches, [search.value])
+        self.assertTrue(search.value.url.endswith("?day=" + date.input_value()))
+
+    def test_section_changes_filter_cached_matches(self):
+        calls = []
+        camp = {**SAVED, "title": "Camp", "sections": ["Cubs"], "year": 2024}
+        walk = {
+            "id": "walk",
+            "title": "Walk",
+            "startsAt": "2024-06-02T12:00:00Z",
+            "sections": ["Scouts"],
+            "year": 2024,
+        }
+
+        def matches(route):
+            calls.append(route.request.url)
+            route.fulfill(json={"matches": [camp, walk]})
+
+        self.page.route("**/api/album-matches?day=2024-06-02", matches)
+        self.open_new_event()
+        cubs = self.page.get_by_label("Cubs", exact=True)
+        cubs.check()
+        self.page.get_by_label("Start date").fill("2024-06-02")
+        results = self.page.locator("#matching-events")
+        expect(results.get_by_role("button")).to_have_count(1)
+        results.get_by_role("button", name="Camp").click()
+        expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
+        change = self.page.get_by_role("button", name="Change")
+        expect(change).to_be_focused()
+        change.click()
+        expect(self.page.get_by_label("Event name", exact=True)).to_be_focused()
+        self.page.get_by_label("Whole Group", exact=True).check()
+        expect(cubs).not_to_be_checked()
+        expect(results.get_by_role("button")).to_have_count(2)
+        results.get_by_role("button", name="Walk").click()
+        expect(self.page.locator("#destination-title")).to_have_text("Walk")
+        self.assertEqual(len(calls), 1)
+
+    def test_change_refreshes_expired_drive_choices_but_reuses_recent_results(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [REFRESHED]}))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}), times=1)
+        self.page.goto("/photos/")
+        row = self.page.locator(".event")
+        change = self.page.get_by_role("button", name="Change")
+        row.click()
+        change.click()
+        row.click()
+        expect(self.page.locator("#destination-title")).to_have_text("Walk")
+        self.page.clock.fast_forward(61 * 60 * 1000)
+        change.click()
+        expect(row).to_contain_text("Hill walk")
+
+    def test_idle_drive_choices_refresh_before_selection(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [REFRESHED]}))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}), times=1)
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [REFRESHED]}))
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [SAVED]}), times=1)
+
+        def check_refresh(panel, focus_target):
+            row = self.page.locator(panel).get_by_role("button")
+            expect(row).to_contain_text("Walk")
+            self.page.clock.fast_forward(61 * 60 * 1000)
+            row.press("Enter")
+            expect(row).to_contain_text("Hill walk")
+            expect(self.page.locator(focus_target)).to_be_focused()
+            expect(self.page.locator("#destination-summary")).to_be_hidden()
+
+        self.page.goto("/photos/")
+        check_refresh("#events", "#search")
+        self.page.get_by_role("radio", name="New event").check()
+        self.page.get_by_label("Cubs", exact=True).check()
+        self.page.get_by_label("Start date").fill("2024-06-01")
+        check_refresh("#matching-events", "#album-name")
+
+    def test_older_album_search_cannot_replace_the_current_result(self):
+        delayed = []
+        match = {**EVENT, "title": "Latest", "startsAt": "2024-07-02T12:00:00Z", "year": 2024}
+        self.page.route("**/api/album-matches?day=2024-07-01", delayed.append)
+        self.page.route("**/api/album-matches?day=2024-07-02", lambda r: r.fulfill(json={"matches": [match]}))
+        self.open_new_event()
+        self.page.get_by_label("Cubs", exact=True).check()
+        date = self.page.get_by_label("Start date")
+        with self.page.expect_request("**/api/album-matches?day=2024-07-01"):
+            date.fill("2024-07-01")
+        date.fill("2024-07-02")
+        latest = self.page.get_by_role("button", name="Latest")
+        expect(latest).to_be_visible()
+        with self.page.expect_event("requestfinished", predicate=lambda req: "2024-07-01" in req.url):
+            delayed[0].fulfill(json={"matches": []})
+        latest.click()
+        expect(self.page.locator("#destination-title")).to_have_text("Latest")
+
+    def test_failed_lookup_leaves_new_album_available(self):
+        self.page.route(
+            "/photos/app.js",
+            lambda r: r.fulfill(
+                content_type="text/javascript",
+                body="""import { createPicker } from "./picker.js";
+                    const config = await (await fetch("/api/config")).json();
+                    window.picker = createPicker(config);
+                    document.getElementById("workspace").hidden = false;
+                    await picker.open();""",
+            ),
+        )
+        for status, message in [(401, "Sign-in expired"), (503, "Please try again later")]:
+            with self.subTest(status=status):
+                self.page.route(
+                    "**/api/album-matches?*",
+                    lambda r, *, code=status: r.fulfill(status=code, json={}),
+                    times=1,
+                )
+                self.open_new_event()
+                self.page.get_by_label("Event name", exact=True).fill("Camp")
+                self.page.get_by_label("Cubs", exact=True).check()
+                self.page.get_by_label("Start date").fill("2024-05-01")
+                expect(self.page.locator("#match-status")).to_contain_text(message)
+                self.assertEqual(
+                    self.page.evaluate("window.picker.selected?.album"),
+                    {"name": "Camp", "sections": ["Cubs"], "date": "2024-05-01", "year": 2024},
+                )
+
     def test_jpeg_and_png_are_redrawn_upright_with_only_capture_times(self):
         self.page.goto("/")
         for ext in ("jpg", "png"):

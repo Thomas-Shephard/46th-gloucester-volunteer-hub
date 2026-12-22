@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1979b5">
+  <title>Upload photos</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/photos/app.js"></script>
+</head>
+<body>
+  <main>
+    <noscript><p>Enable JavaScript to upload photos.</p></noscript>
+    <p id="loading" role="status">
+      Loading the photo uploader&hellip; <a href="">Reload the page</a>
+    </p>
+    <div id="startup-error" role="alert" hidden>
+      The photo uploader couldn't load. <a href="">Try again</a>
+    </div>
+    <div id="sign-out-error" role="alert"></div>
+    <div id="workspace" hidden>
+      <a class="skip" href="#upload-heading">Skip to content</a>
+      <header class="page-links">
+        <a href="/"><span aria-hidden="true">←</span> Volunteer Hub</a>
+        <button id="sign-out" type="button">Sign out</button>
+      </header>
+      <h1 id="upload-heading" tabindex="-1">Upload photos</h1>
+      <section>
+        <div id="destination-summary" hidden>
+          <div>
+            <h2 id="destination-title"></h2>
+            <span class="muted" id="destination-details"></span>
+          </div>
+          <button type="button" class="text-button" id="change-destination" aria-controls="destination-chooser" aria-describedby="destination-title destination-details">Change</button>
+        </div>
+        <fieldset id="destination-chooser">
+          <legend><h2>Choose an event</h2></legend>
+          <div class="album-switch" role="radiogroup" aria-label="Photo destination">
+            <label><input id="choose-existing" type="radio" name="album-mode" checked>Existing event</label>
+            <label><input id="choose-new" type="radio" name="album-mode">New event</label>
+          </div>
+          <div id="existing-event-panel">
+            <div class="event-filters">
+              <label>Month
+                <select id="event-month">
+                  <option value="">All months</option>
+                  <option value="01">January</option>
+                  <option value="02">February</option>
+                  <option value="03">March</option>
+                  <option value="04">April</option>
+                  <option value="05">May</option>
+                  <option value="06">June</option>
+                  <option value="07">July</option>
+                  <option value="08">August</option>
+                  <option value="09">September</option>
+                  <option value="10">October</option>
+                  <option value="11">November</option>
+                  <option value="12">December</option>
+                </select>
+              </label>
+              <label class="event-year">Year<input id="event-year" type="number" required></label>
+              <label class="search">Search events<input id="search" type="search" placeholder="Event name or section" autocomplete="off"></label>
+            </div>
+            <div id="events" class="events" role="group" aria-label="Events"></div>
+            <p id="events-status" class="muted" role="status"></p>
+          </div>
+          <div id="new-album-panel" hidden>
+            <p class="muted">Only create a new event if it isn't already listed.</p>
+            <label>Event name<input id="album-name" aria-errormessage="album-error" type="text" maxlength="120" placeholder="e.g. Summer camp" aria-describedby="album-name-hint" required></label>
+            <small id="album-name-hint">Describe the activity in a few words. Leave out people's names, sections and dates.</small>
+            <fieldset id="album-sections" aria-errormessage="album-error"><legend>Sections</legend></fieldset>
+            <label class="year-only"><input id="year-only" type="checkbox" autocomplete="off">I only know the year</label>
+            <div id="start-field">
+              <label>Start date<input id="album-date" aria-errormessage="album-error" type="date" required aria-describedby="album-date-hint"></label>
+              <small id="album-date-hint">For a camp or trip, use the first day for all the photos.</small>
+            </div>
+            <label id="year-field" hidden>Year<select id="album-year" required disabled></select></label>
+            <div id="album-matches" hidden>
+              <p id="match-status" role="status"></p>
+              <div id="matching-events" class="events" role="group" aria-labelledby="match-status"></div>
+              <button id="separate-event" class="text-button" type="button" hidden>Create a separate event</button>
+            </div>
+            <div id="album-error" role="alert"></div>
+          </div>
+        </fieldset>
+        <div id="event-warning" role="alert"></div>
+      </section>
+    </div>
+  </main>
+  <template id="event-row">
+    <button type="button" class="event">
+      <span class="event-date"><span></span><small></small></span>
+      <span class="event-info"><strong></strong><small></small></span>
+    </button>
+  </template>
+</body>
+</html>
