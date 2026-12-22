@@ -608,6 +608,9 @@ label.text-button {
   opacity: 0;
   cursor: pointer;
 }
+#files::file-selector-button {
+  cursor: inherit;
+}
 @media (pointer: coarse) {
   .drop-hint {
     display: none;
