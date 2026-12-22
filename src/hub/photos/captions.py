@@ -6,13 +6,17 @@ from fastapi import HTTPException
 from .. import google, http
 from ..config import binding
 from . import drive, upload_index
-from .caption_language import PROMPT, filename_label
+from .caption_language import ACTIVITY_PROMPT, PROMPT, filename_label
 
 MODEL = "@cf/google/gemma-4-26b-a4b-it"
 MAX_ATTEMPTS = 5
 
 
 class DailyLimit(Exception):
+    pass
+
+
+class RetryCaption(Exception):
     pass
 
 
@@ -36,7 +40,7 @@ async def run_one(request):
             WHERE root_id = ?1 AND due_at <= unixepoch()
             ORDER BY due_at LIMIT 1
         ) END
-        RETURNING file_id, sha256, name, due_at, failures,
+        RETURNING file_id, sha256, name, due_at, failures, activity_only,
             (SELECT upload_album_id FROM photos
              WHERE root_id = ?1 AND file_id = caption_jobs.file_id) AS album
         """,
@@ -50,6 +54,14 @@ async def run_one(request):
     try:
         if attempt <= MAX_ATTEMPTS:
             await rename(request, job)
+    except RetryCaption:
+        await upload_index.query(
+            request,
+            """UPDATE caption_jobs SET activity_only = 1, failures = 0, due_at = unixepoch()
+               WHERE root_id = ? AND file_id = ? AND due_at = ? RETURNING file_id""",
+            *claim,
+        )
+        return
     except DailyLimit:
         await upload_index.query(
             request,
@@ -92,8 +104,11 @@ async def rename(request, job):
         return
     await drive.verify_folder(request, job["album"])
     image = await thumbnail(request, file.get("thumbnailLink"))
-    label = await describe(request, image)
+    prompt = ACTIVITY_PROMPT if job["activity_only"] else PROMPT
+    label = await describe(request, image, prompt)
     if not label:
+        if not job["activity_only"]:
+            raise RetryCaption
         return
 
     await drive.verify_folder(request, job["album"])
@@ -132,12 +147,12 @@ async def thumbnail(request, url):
     return response.body
 
 
-async def describe(request, image):
+async def describe(request, image, prompt):
     from pyodide.ffi import JsException
 
     uri = "data:image/jpeg;base64," + base64.b64encode(image).decode()
     content = [
-        {"type": "text", "text": PROMPT},
+        {"type": "text", "text": prompt},
         {"type": "image_url", "image_url": {"url": uri}},
     ]
     inputs = {

@@ -83,6 +83,37 @@ class CaptionTests(IndexTestCase):
         )
         self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
 
+    async def test_rejected_caption_gets_a_different_prompt_on_the_next_run(self):
+        self.env.AI.run.side_effect = [
+            ai_response(200, {"choices": [{"message": {"content": "Four people hiking"}}]}),
+            self.env.AI.run.return_value,
+        ]
+        await captions.run_one(self.request)
+        self.env.AI.run.assert_awaited_once()
+        self.drive.assert_awaited_once()
+
+        renamed = {"id": "file", "name": "Camp_001_playing-football.jpg"}
+        self.drive.side_effect = [self.file, self.file, renamed]
+        await captions.run_one(self.request)
+        first, second = [
+            call.args[1]["messages"][0]["content"][0]["text"] for call in self.env.AI.run.await_args_list
+        ]
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
+        self.assertIsNone(self.job())
+
+    async def test_two_rejected_captions_leave_the_original_filename(self):
+        rejected = ai_response(200, {"choices": [{"message": {"content": "Four people hiking"}}]})
+        self.env.AI.run.side_effect = [rejected, OSError(), rejected]
+        await captions.run_one(self.request)
+        await captions.run_one(self.request)
+        self.assertTrue(self.job()["delayed"])
+        self.db.execute("UPDATE caption_jobs SET due_at = 0")
+        await captions.run_one(self.request)
+        self.assertEqual(self.env.AI.run.await_count, 3)
+        self.assertIsNone(self.job())
+        self.assertFalse(any("PATCH" in call.args for call in self.drive.await_args_list))
+
     async def test_manual_changes_before_or_during_captioning_win(self):
         for changes in [
             {"name": "Edited.jpg"},
