@@ -136,6 +136,15 @@ def drive_photo(file_id, checksum, token):
     }
 
 
+def drive_with_photo(file):
+    def lookup(request, path):
+        if path.partition("?")[0] != f"files/{file['id']}":
+            raise HTTPException(409)
+        return file
+
+    return patch.object(drive, "request_json", side_effect=lookup)
+
+
 class IndexedPhotoTests(IndexTestCase):
     async def test_index_rechecks_drive_content_and_location(self):
         self.db.execute(
@@ -178,7 +187,7 @@ class IndexedPhotoTests(IndexTestCase):
         self.assertEqual(conflict.exception.status_code, 409)
         self.assertIn("group admin", conflict.exception.detail)
 
-        with patch.object(drive, "request_json", side_effect=[HTTPException(409), file]):
+        with drive_with_photo(file):
             result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
 
         self.assertIsNone(result)
@@ -213,7 +222,7 @@ class IndexedPhotoTests(IndexTestCase):
         file = drive_photo("one", "first", token)
 
         with (
-            patch.object(drive, "request_json", side_effect=[HTTPException(409), file, HTTPException(409)]),
+            drive_with_photo(file),
             patch.object(drive, "new_id") as new_id,
         ):
             with self.assertRaises(HTTPException) as conflict:
@@ -235,7 +244,7 @@ class IndexedPhotoTests(IndexTestCase):
             patch.object(drive, "verify_folder", return_value={}),
             patch.object(drive, "request_json") as remote,
         ):
-            for changes in ({"size": "8"}, {"sha256Checksum": "second"}, {"parents": ["other"]}):
+            for changes in ({"size": "8"}, {"sha256Checksum": "unrelated"}, {"parents": ["other"]}):
                 remote.return_value = {**file, **changes}
                 with self.subTest(changes=changes), self.assertRaises(HTTPException):
                     await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
