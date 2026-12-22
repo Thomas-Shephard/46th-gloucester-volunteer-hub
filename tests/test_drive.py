@@ -116,8 +116,7 @@ class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(token, ["more-sections"])
                 return {"files": [{"id": "cubs", "name": "Cubs"}]}
 
-            self.assertIn("'scouts' in parents", query)
-            self.assertIn("'cubs' in parents", query)
+            self.assertIn("('scouts' in parents or 'cubs' in parents)", query)
             self.assertIn("appProperties", params["fields"][0])
             self.assertIn("key='hubRoot'", query)
             self.assertIn(f"value='{ROOT}'", query)
@@ -228,7 +227,9 @@ class AlbumFolderTests(IndexTestCase):
         ):
             folder = await drive.get_or_create_album(self.request, ["2026", "Cubs", "Camp"], "live:camp")
         self.assertEqual(folder, "album")
-        self.assertEqual(remote.await_args_list[-1].args[3]["parents"], ["section"])
+        album = remote.await_args_list[-1].args[3]
+        self.assertEqual(album["parents"], ["section"])
+        self.assertEqual(album.get("appProperties"), {"hubRoot": ROOT, "album": "live:camp"})
 
     async def test_cached_album_is_checked_again_before_reuse(self):
         await idx.reserve_folder(self.request, ROOT, "album:live:camp", "folder")
