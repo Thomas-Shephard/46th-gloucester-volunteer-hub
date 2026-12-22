@@ -636,6 +636,9 @@ label.text-button {
 }
 
 /* Selected photos */
+#skip-upload:focus {
+  position: static;
+}
 .file-list {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

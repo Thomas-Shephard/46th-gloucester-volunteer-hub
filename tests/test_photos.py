@@ -102,6 +102,19 @@ class PhotoTests(BrowserTestCase):
         button.click()
         expect(self.page).to_have_url("https://hub.test/")
 
+    def test_cancelling_sign_out_keeps_the_selection_and_session(self):
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.page.route("/api/auth/logout", lambda r: r.fulfill(json={"signed_out": True}))
+        button = self.page.get_by_role("button", name="Sign out")
+        self.page.once("dialog", lambda dialog: dialog.dismiss())
+        button.click()
+        expect(self.upload).to_be_enabled()
+        expect(self.page.locator(".preview")).to_be_visible()
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        button.click()
+        expect(self.page).to_have_url("https://hub.test/")
+
     def test_shared_event_opens_the_summary_and_shares_the_same_link(self):
         other = {**EVENT, "id": "walk", "title": "Walk"}
         self.page.route(
@@ -677,6 +690,27 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_text("Couldn't read this photo", exact=False)).to_be_visible()
         self.assertFalse(starts)
 
+    def test_new_album_appears_in_matches_and_existing_events_after_upload(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        self.open_new_event()
+        self.page.get_by_label("Event name", exact=True).fill("Walk")
+        self.page.get_by_label("Cubs", exact=True).check()
+        self.page.get_by_label("Start date").fill("2024-06-01")
+        self.page.get_by_role("button", name="Confirm event").click()
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [SAVED]}))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}))
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page.locator("#matching-events")).to_contain_text("Walk")
+        self.page.get_by_role("radio", name="Existing event").check()
+        expect(self.page.locator("#events")).to_contain_text("Walk")
+
     def test_reselecting_an_expired_album_uses_a_fresh_ticket(self):
         self.page.clock.install(time="2024-07-01T12:00:00Z")
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [REFRESHED]}))
@@ -885,8 +919,14 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/drive", lambda r: r.fulfill(status=200))
         other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
         self.page.locator("#files").set_input_files([PHOTO, other])
-        self.upload.click()
+        self.page.get_by_role("button", name="Clear").press("Tab")
+        skip = self.page.get_by_role("button", name="Skip to upload")
+        expect(skip).to_be_focused()
+        skip.press("Enter")
+        expect(self.upload).to_be_focused()
+        self.upload.press("Enter")
         expect(self.photos_heading).to_have_text("1 photo uploaded")
+        expect(self.page.get_by_label("Add more")).to_be_focused()
         expect(self.summary).to_have_text("1 duplicate skipped")
         expect(self.page.get_by_role("progressbar")).to_be_hidden()
         expect(self.upload).to_be_hidden()
@@ -951,6 +991,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator('[data-state="failed"]')).to_have_count(1)
         expect(self.page.get_by_role("button", name="Start over")).to_be_visible()
         expect(self.upload).to_have_text("Retry")
+        expect(self.upload).to_be_focused()
         expect(self.page.locator("#files")).to_be_disabled()
         expect(self.feedback).to_be_empty()
         expect(self.page.get_by_role("button", name="Change")).to_be_disabled()

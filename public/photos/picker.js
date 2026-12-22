@@ -406,6 +406,12 @@ export function createPicker(config, onChange) {
 
   return {
     open,
+    setFolder(url) {
+      if (selected.folder_url === url) return;
+      selected.folder_url = url;
+      eventRequest = null;
+      lookup = null;
+    },
     get future() { return startsAt > Date.now(); },
     get selected() { return selected; },
   };

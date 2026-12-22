@@ -39,7 +39,8 @@ function updateProgress() {
   if (!uploading) return;
   const { percent, done } = batchProgress(files);
   $("progress-bar").value = percent;
-  $("progress-label").textContent = `${done} of ${files.length} complete`;
+  $("progress-label").textContent =
+    percent === 100 && done < files.length ? "Verifying photos..." : `${done} of ${files.length} complete`;
 }
 
 function updateControls() {
@@ -64,6 +65,7 @@ function updateControls() {
   for (const button of document.querySelectorAll(".remove")) button.hidden = uploading || !!albumTicket;
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
+  $("skip-upload").hidden = $("upload").disabled;
   $("upload").textContent = albumTicket ? "Retry" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
   $("album-link").hidden = !picker.selected?.folder_url;
@@ -205,8 +207,13 @@ dropzone.ondrop = (event) => {
   addFiles(event.dataTransfer.files);
 };
 
+$("skip-upload").onclick = () => $("upload").focus();
+
 $("upload").onclick = async () => {
   if (uploading || signingOut) return;
+  if (albumTicket) {
+    for (const entry of files) if (!entry.outcome) entry.progress = 0;
+  }
   uploading = true;
   $("upload-summary").textContent = "";
   $("feedback").textContent = "";
@@ -232,6 +239,10 @@ $("upload").onclick = async () => {
     document.removeEventListener("visibilitychange", keepAwake);
     lock?.then((sentinel) => sentinel?.release());
     updateControls();
+    if (document.activeElement === document.body) {
+      const next = $("upload").hidden ? $("files") : $("upload");
+      next.focus();
+    }
   }
 };
 
@@ -268,7 +279,7 @@ async function prepareBatch() {
     album: selected.album,
     photos,
   });
-  selected.folder_url = result.folder_url;
+  picker.setFolder(result.folder_url);
   albumTicket = result.album;
   let index = 0;
   for (const entry of files) {
@@ -372,11 +383,13 @@ function uploadSummary() {
 }
 
 $("sign-out").onclick = async () => {
+  if (files.some((entry) => !entry.outcome) && !confirm("Some photos haven't uploaded. Sign out anyway?")) return;
   $("sign-out-error").textContent = "";
   signingOut = true;
   updateControls();
   try {
     await api("/api/auth/logout", {});
+    window.onbeforeunload = null;
     location.replace("/");
   } catch {
     $("sign-out-error").textContent = "Sign-out failed. Please try again.";
