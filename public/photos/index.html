@@ -14,10 +14,10 @@
     <p id="loading" role="status">
       Loading the photo uploader&hellip; <a href="">Reload the page</a>
     </p>
-    <div id="startup-error" class="hub-error" role="alert" hidden>
+    <div id="startup-error" role="alert" hidden>
       The photo uploader couldn't load. <a href="">Try again</a>
     </div>
-    <div id="sign-out-error" class="hub-error" role="alert"></div>
+    <div id="sign-out-error" role="alert"></div>
     <div id="workspace" hidden>
       <a class="skip" href="#upload-heading">Skip to content</a>
       <header class="page-links">
@@ -58,7 +58,7 @@
                   <option value="12">December</option>
                 </select>
               </label>
-              <label>Year<input id="event-year" type="number" required></label>
+              <label class="event-year">Year<input id="event-year" type="number" required></label>
               <label class="search">Search events<input id="search" type="search" placeholder="Event name or section" autocomplete="off"></label>
             </div>
             <div id="events" class="events" role="group" aria-label="Events"></div>
@@ -80,10 +80,10 @@
               <div id="matching-events" class="events" role="group" aria-labelledby="match-status"></div>
               <button id="separate-event" class="text-button" type="button" hidden>Create a separate event</button>
             </div>
-            <div id="album-error" class="hub-error" role="alert"></div>
+            <div id="album-error" role="alert"></div>
           </div>
         </fieldset>
-        <div id="event-warning" class="hub-error" role="alert"></div>
+        <div id="event-warning" role="alert"></div>
       </section>
     </div>
   </main>

@@ -6,6 +6,7 @@
 }
 
 :root {
+  --focus: 3px solid #2575c4;
   --link: #176ba0;
   --accent: #1979b5;
   --muted: #596b79;
@@ -55,7 +56,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 3px solid #2575c4;
+  outline: var(--focus);
   outline-offset: 3px;
 }
 
@@ -75,13 +76,6 @@ main {
   max-width: 800px;
   margin: 32px auto 64px;
   padding: 0 24px;
-}
-
-@media (max-width: 480px) {
-  main {
-    padding: 0 16px;
-    margin-top: 24px;
-  }
 }
 
 h1 {
@@ -106,8 +100,7 @@ noscript:has(p) + #loading {
   from { visibility: hidden; }
 }
 
-.hub-error:not(:empty),
-#workspace [role="alert"]:not(:empty) {
+[role="alert"]:not(:empty) {
   margin-bottom: 16px;
   padding: 12px 16px;
   border: 1px solid #efc4c7;
@@ -115,6 +108,10 @@ noscript:has(p) + #loading {
   background: #fff3f3;
   color: #84262e;
   font-weight: 600;
+}
+
+#workspace [role="alert"]:not(:empty) {
+  margin: 12px 0 0;
 }
 
 #startup-error a {
@@ -222,27 +219,22 @@ h2 {
   justify-content: space-between;
   gap: 16px;
 }
-/* Volunteer links */
+
 .page-links {
   margin-bottom: 16px;
   font-size: 0.875rem;
 }
 
-#welcome {
-  font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem);
-  font-weight: 900;
-  overflow-wrap: anywhere;
-}
-
 .page-links button,
 .text-button {
+  min-height: 44px;
   padding: 8px 0;
   border: 0;
   background: none;
   text-underline-offset: 3px;
 }
+
 .page-links button {
-  min-height: 44px;
   color: var(--link);
   font-weight: 700;
   white-space: nowrap;
@@ -255,6 +247,7 @@ h2 {
   text-decoration: none;
   font-weight: 700;
 }
+
 .page-links a {
   gap: 6px;
   min-height: 44px;
@@ -264,6 +257,13 @@ h2 {
 .page-links button:hover,
 .hub-links a:hover {
   text-decoration: underline;
+}
+
+/* Volunteer links */
+#welcome {
+  font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem);
+  font-weight: 900;
+  overflow-wrap: anywhere;
 }
 
 .hub-links {
@@ -327,9 +327,6 @@ legend {
   font-weight: 600;
 }
 
-.event {
-  font: inherit;
-}
 fieldset {
   border: 0;
   margin: 0;
@@ -339,15 +336,26 @@ fieldset {
 
 /* Event and album selection */
 .event-filters {
-  display: grid;
-  gap: 12px;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
+  gap: 12px;
   margin: 12px 0;
-  grid-template-columns: minmax(0, 1fr) 100px;
 }
+
+.event-filters label {
+  flex: 1 1 8.5rem;
+  min-width: 0;
+}
+
+.event-filters .event-year {
+  flex: 0 1 6.25rem;
+}
+
 .event-filters .search {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
+
 .album-switch label,
 #album-sections label,
 .year-only,
@@ -368,6 +376,7 @@ fieldset {
   position: relative;
   flex: 1;
   justify-content: center;
+  text-align: center;
   padding: 10px;
   border-radius: 7px;
 }
@@ -377,14 +386,14 @@ fieldset {
     opacity: 0;
   }
   .album-switch label:has(:focus-visible) {
-    outline: 3px solid #2575c4;
+    outline: var(--focus);
     outline-offset: 2px;
   }
 }
 .album-switch label:has(input:checked) {
   background: white;
   color: var(--link);
-  box-shadow: 0 1px 3px #26344120;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .album-switch label:has(input:disabled) {
   cursor: default;
@@ -419,11 +428,11 @@ input[type="checkbox"] {
 }
 #album-date {
   display: block;
-  max-width: 190px;
+  max-width: 12rem;
 }
 #album-year {
   display: block;
-  max-width: 110px;
+  max-width: 7rem;
   margin-top: 8px;
 }
 #album-date-hint,
@@ -431,13 +440,8 @@ input[type="checkbox"] {
   display: block;
   margin-top: 4px;
   font-size: 0.8125rem;
-  font-weight: 400;
 }
-#workspace [role="alert"]:not(:empty) {
-  margin-top: 12px;
-  margin-bottom: 0;
-}
-#match-status {
+#match-status[role="status"] {
   margin-top: 16px;
   color: var(--muted);
 }
@@ -462,7 +466,6 @@ input[type="checkbox"] {
   font-size: 0.875rem;
 }
 #change-destination {
-  min-height: 44px;
   flex: none;
 }
 
@@ -525,10 +528,12 @@ small {
 }
 
 @media (max-width: 480px) {
+  main {
+    padding: 0 16px;
+    margin-top: 24px;
+  }
+
   :where(#workspace) section {
     padding: 16px;
-  }
-  .event-filters {
-    grid-template-columns: minmax(0, 1fr) 90px;
   }
 }
