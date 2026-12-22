@@ -61,6 +61,10 @@ Initialise the Drive index in the `UPLOADS` D1 database before uploading.
 
 Use a separate test folder for local development.
 
+### Optional photo descriptions
+
+Set `CLOUDFLARE_ACCOUNT_ID` and a Workers AI token in `CLOUDFLARE_AI_TOKEN` to enable descriptions for new uploads. Each minute the Worker sends one verified photo's Drive thumbnail to Workers AI and adds a short description to the filename. Uploads don't wait for this.
+
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.

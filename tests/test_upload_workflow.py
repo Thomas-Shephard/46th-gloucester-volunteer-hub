@@ -1,4 +1,3 @@
-import unittest
 from unittest.mock import ANY, patch
 
 from fastapi import HTTPException
@@ -115,16 +114,6 @@ class UploadAccessTests(UploadTestCase):
             member.side_effect = HTTPException(502, "Unavailable")
             self.assertEqual(self.client.post("/api/uploads/batch", json=batch).status_code, 503)
             create.assert_not_awaited()
-
-
-class FilenameTests(unittest.TestCase):
-    def test_filename_uses_album_number_and_safe_caption(self):
-        data = {"prefix": "2026-10-16_Camp", "first": 12}
-        self.assertEqual(uploads.upload_name(data, 1, ""), "2026-10-16_Camp_013.jpg")
-        self.assertEqual(
-            uploads.upload_name(data, 0, "../Trees / & tents"),
-            "2026-10-16_Camp_012_trees-tents.jpg",
-        )
 
 
 def drive_photo(file_id, checksum, token):
@@ -275,6 +264,18 @@ class UploadWorkflowTests(UploadTestCase):
         file = {**meta, "size": "10", "sha256Checksum": body["sha256"]}
         return body, {"receipt": response.json()["receipt"]}, file
 
+    def test_verified_upload_queues_one_caption_when_enabled(self):
+        self.env.CLOUDFLARE_ACCOUNT_ID = "a" * 32
+        self.env.CLOUDFLARE_AI_TOKEN = "token"
+        _, receipt, file = self.start_upload()
+        self.assertEqual(file["name"], "Camp_001.jpg")
+        self.assertIsNone(self.db.execute("SELECT 1 FROM caption_jobs").fetchone())
+        with patch.object(drive, "request_json", return_value=file):
+            for _ in range(2):
+                self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
+        (job,) = self.db.execute("SELECT file_id, name FROM caption_jobs")
+        self.assertEqual(tuple(job), (file["id"], file["name"]))
+
     def test_retry_requires_a_known_upload_token(self):
         body, _, file = self.start_upload()
         for properties in ({}, {"uploadToken": "unknown"}):
@@ -369,6 +370,7 @@ class UploadWorkflowTests(UploadTestCase):
         self.assertEqual(first.json(), {"verified": True})
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(retry.json(), first.json())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM caption_jobs").fetchone())
 
     def test_completion_rejects_invalid_receipts_and_other_accounts(self):
         _, payload, _ = self.start_upload()

@@ -1,5 +1,4 @@
 import hashlib
-import re
 import secrets
 from typing import Literal
 
@@ -7,7 +6,7 @@ from fastapi import HTTPException
 
 from .. import auth, google
 from ..config import binding
-from . import drive, upload_index
+from . import captions, drive, upload_index
 
 PHOTO_FIELDS = "id,size,sha256Checksum,parents,trashed,appProperties"
 INPUT_EXTENSIONS = (".jpg", ".jpeg", ".png", ".heic", ".heif")
@@ -151,10 +150,8 @@ async def resolve_indexed_photo(
     return "duplicate"
 
 
-def upload_name(album, index, caption):
-    label = "-".join(re.findall(r"[a-z0-9]+", caption.lower()))
-    prefix = f"{album['prefix']}_{album['first'] + index:03d}"
-    return f"{prefix}_{label}.jpg" if label else f"{prefix}.jpg"
+def upload_name(album, index):
+    return f"{album['prefix']}_{album['first'] + index:03d}.jpg"
 
 
 async def start_file(request, body):
@@ -178,7 +175,7 @@ async def start_file(request, body):
     if file_id is None:
         return {"verified": True, "duplicate": True}
 
-    name = upload_name(album_data, body.index, "")
+    name = upload_name(album_data, body.index)
     token = secrets.token_hex(16)
     properties = {"uploadToken": token}
     if body.original_sha256 and body.original_sha256 != body.sha256:
@@ -195,7 +192,15 @@ async def start_file(request, body):
         config.app_origin,
     )
     await upload_index.record_attempt(
-        request, token, root_id, file_id, album_data["folder"], "", owner, body.sha256, photo.size
+        request,
+        token,
+        root_id,
+        file_id,
+        album_data["folder"],
+        name if captions.enabled(request) else "",
+        owner,
+        body.sha256,
+        photo.size,
     )
     receipt = auth.sign_token(
         {
@@ -210,7 +215,7 @@ async def start_file(request, body):
         "upload",
         TICKET_SECONDS,
     )
-    return {"url": location, "receipt": receipt, "name": name, "pending_caption": False}
+    return {"url": location, "receipt": receipt, "name": name}
 
 
 async def complete(request, receipt):

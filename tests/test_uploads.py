@@ -203,10 +203,7 @@ class UploadBatchTests(UploadTestCase):
         self.assertEqual(key, "live:camp")
         self.assertEqual(path, ["2026", "Cubs", "2026-10-16 Autumn camp"])
         self.assertEqual(data["folder"], "drive-folder")
-        self.assertEqual(
-            uploads.upload_name(data, 0, "roasting campfire marshmallows"),
-            "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
-        )
+        self.assertEqual(uploads.upload_name(data, 0), "2026-10-16_Autumn-camp_001.jpg")
 
     def album_destination(self, **changes):
         response = self.post_batch(album={**self.album, **changes})
