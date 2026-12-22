@@ -13,7 +13,7 @@ uv sync --locked
 npm ci
 npm run build
 npx wrangler d1 migrations apply UPLOADS --local
-uv run pywrangler dev
+uv run pywrangler dev --local
 ```
 
 ## Tests
@@ -63,7 +63,7 @@ Use a separate test folder for local development.
 
 ### Optional photo descriptions
 
-Set `CLOUDFLARE_ACCOUNT_ID` and a Workers AI token in `CLOUDFLARE_AI_TOKEN` to enable descriptions for new uploads. Each minute the Worker sends one verified photo's Drive thumbnail to Workers AI and adds a short description to the filename. Uploads don't wait for this.
+The deployed Worker sends one verified photo's Drive thumbnail per minute to Workers AI and appends a description to the filename. Remove the `ai` binding from `wrangler.jsonc` to disable descriptions.
 
 ## Production
 

@@ -4,6 +4,7 @@
   "compatibility_date": "2026-10-11",
   "compatibility_flags": ["python_workers"],
   "workers_dev": false,
+  "ai": { "binding": "AI", "remote": true },
   "triggers": {"crons": ["* * * * *"]},
   "d1_databases": [
     {

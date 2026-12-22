@@ -1,15 +1,10 @@
-import json
-
 from workers import Response, WorkerEntrypoint
 
 from src.hub import http
-from src.hub.photos import captions
 
 
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
-        payload = json.loads(captions.image_payload(bytes(range(256))))
-        assert payload["image"] == list(range(256))
         base_url = self.env.STUB_URL
 
         upload = await http.request(

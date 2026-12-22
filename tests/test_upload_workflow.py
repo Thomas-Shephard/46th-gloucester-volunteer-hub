@@ -265,8 +265,7 @@ class UploadWorkflowTests(UploadTestCase):
         return body, {"receipt": response.json()["receipt"]}, file
 
     def test_verified_upload_queues_one_caption_when_enabled(self):
-        self.env.CLOUDFLARE_ACCOUNT_ID = "a" * 32
-        self.env.CLOUDFLARE_AI_TOKEN = "token"
+        self.env.AI = object()
         _, receipt, file = self.start_upload()
         self.assertEqual(file["name"], "Camp_001.jpg")
         self.assertIsNone(self.db.execute("SELECT 1 FROM caption_jobs").fetchone())
