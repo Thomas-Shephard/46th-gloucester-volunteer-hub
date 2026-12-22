@@ -1,5 +1,4 @@
 import hashlib
-import os
 import re
 import secrets
 
@@ -10,14 +9,7 @@ from ..config import binding
 from . import drive, upload_index
 
 PHOTO_FIELDS = "id,size,sha256Checksum,parents,trashed,appProperties"
-MIMES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-}
+INPUT_EXTENSIONS = (".jpg", ".jpeg", ".png", ".heic", ".heif")
 RECOVERY_SECONDS = 7 * 24 * 60 * 60
 
 
@@ -143,13 +135,10 @@ async def verify_indexed_photo(request, album, row, digest, size):
     return result
 
 
-def upload_name(album, original, index, caption):
+def upload_name(album, index, caption):
     label = "-".join(re.findall(r"[a-z0-9]+", caption.lower()))
-    return (
-        f"{album['prefix']}_{album['first'] + index:03d}"
-        + (f"_{label}" if label else "")
-        + os.path.splitext(original)[1].lower()
-    )
+    prefix = f"{album['prefix']}_{album['first'] + index:03d}"
+    return f"{prefix}_{label}.jpg" if label else f"{prefix}.jpg"
 
 
 async def start_file(request, body):
@@ -160,6 +149,9 @@ async def start_file(request, body):
     check_upload_access(request, config, album_data["sub"], batch)
     if body.index >= album_data["count"]:
         raise HTTPException(422, "Photo is outside this batch.")
+    if not photo.name.endswith(".jpg"):
+        raise HTTPException(422, "The converted photo must have a .jpg extension.")
+    mime = "image/jpeg"
     owner = f"{batch}:{body.index}"
     await upload_index.claim_position(
         request, root_id, owner, body.original_sha256 or body.sha256, album_data["exp"]
@@ -171,16 +163,18 @@ async def start_file(request, body):
     if duplicate:
         return duplicate
 
-    name = upload_name(album_data, photo.name, body.index, "")
-    mime = MIMES[os.path.splitext(photo.name)[1].lower()]
+    name = upload_name(album_data, body.index, "")
     token = secrets.token_hex(16)
+    properties = {"uploadToken": token}
+    if body.original_sha256 and body.original_sha256 != body.sha256:
+        properties["originalSha256"] = body.original_sha256
     location = await drive.start_resumable_upload(
         request,
         {
             "id": file_id,
             "name": name,
             "parents": [album_data["folder"]],
-            "appProperties": {"uploadToken": token},
+            "appProperties": properties,
         },
         mime,
         photo.size,

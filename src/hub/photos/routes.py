@@ -30,8 +30,8 @@ class Photo(BaseModel):
     def photo_name(cls, value: str) -> str:
         if any(ord(c) < 32 or c in "/\\" for c in value):
             raise ValueError("Use a file name, not a path")
-        if splitext(value)[1].lower() not in uploads.MIMES:
-            raise ValueError("Choose JPEG, PNG, WebP, HEIC or HEIF photos")
+        if splitext(value)[1].lower() not in uploads.INPUT_EXTENSIONS:
+            raise ValueError("Choose JPEG, PNG, HEIC or HEIF photos")
         return value
 
 

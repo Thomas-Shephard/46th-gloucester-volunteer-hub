@@ -46,6 +46,13 @@ class UploadAccessTests(UploadTestCase):
                 )
                 remote.assert_not_awaited()
 
+    def test_start_requires_lowercase_jpg_extension(self):
+        body = upload_body(album_ticket())
+        for name in ("camp.jpeg", "camp.JPG", "camp.heic", "camp.png"):
+            with self.subTest(name=name):
+                body["photo"] = {"name": name, "size": 10}
+                self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 422)
+
     def test_start_requires_an_index_inside_the_batch(self):
         body = upload_body(album_ticket())
         del body["index"]
@@ -109,10 +116,10 @@ class UploadAccessTests(UploadTestCase):
 class FilenameTests(unittest.TestCase):
     def test_filename_uses_album_number_and_safe_caption(self):
         data = {"prefix": "2026-10-16_Camp", "first": 12}
-        self.assertEqual(uploads.upload_name(data, "IMG.PNG", 1, ""), "2026-10-16_Camp_013.png")
+        self.assertEqual(uploads.upload_name(data, 1, ""), "2026-10-16_Camp_013.jpg")
         self.assertEqual(
-            uploads.upload_name(data, "IMG.PNG", 0, "../Trees / & tents"),
-            "2026-10-16_Camp_012_trees-tents.png",
+            uploads.upload_name(data, 0, "../Trees / & tents"),
+            "2026-10-16_Camp_012_trees-tents.jpg",
         )
 
 

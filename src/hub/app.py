@@ -60,7 +60,7 @@ async def config(request: Request):
         "founding_year": group.founding_year,
         "max_files": routes.MAX_FILES,
         "max_file_bytes": routes.MAX_FILE_BYTES,
-        "extensions": sorted(uploads.MIMES),
+        "extensions": sorted(uploads.INPUT_EXTENSIONS),
     }
 
 
