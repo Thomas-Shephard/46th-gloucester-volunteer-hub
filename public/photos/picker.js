@@ -72,7 +72,7 @@ export function createPicker(config) {
       $("notice").textContent = "This upload link isn't available. Choose another event.";
       eventYear.value = eventYear.max;
     }
-    return showMode();
+    showMode();
   }
 
   function showMode() {

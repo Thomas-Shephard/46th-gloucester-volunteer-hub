@@ -104,6 +104,20 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("button", name="Camp").click()
         expect(self.page.locator("#notice")).to_be_empty()
 
+    def test_invalid_album_link_allows_a_new_event_while_events_load(self):
+        delayed = []
+        self.page.route("**/api/events?*", delayed.append)
+        with self.page.expect_request("**/api/events?*"):
+            self.page.goto("/photos/?album=invalid")
+        expect(self.page.get_by_role("alert").filter(has_text="Ask for a new link")).to_be_visible()
+        self.page.get_by_role("radio", name="New event").check()
+        name = self.page.get_by_label("Event name", exact=True)
+        name.fill("Camp")
+        with self.page.expect_event("requestfinished", predicate=lambda req: "/api/events?" in req.url):
+            delayed[0].fulfill(json={"events": [EVENT]})
+        expect(name).to_be_visible()
+        expect(name).to_have_value("Camp")
+
     def test_album_link_restores_the_draft_without_exposing_it_in_the_url(self):
         album = {"name": "Picnic", "sections": ["Cubs"], "year": 1996, "date": None}
         link_id = "a" * 32
