@@ -185,7 +185,8 @@ async function makeThumbnail(entry) {
   try {
     tools = await loadImageTools();
   } catch (error) {
-    if (entry.row.isConnected) $("feedback").textContent = error.message;
+    const feedback = $("feedback");
+    if (entry.row.isConnected && feedback.textContent !== error.message) feedback.textContent = error.message;
     return;
   }
   const preview = await tools.photoPreview(entry.file).catch(() => null);
@@ -269,7 +270,12 @@ function showStatus(entry, state, description = state) {
 
 async function prepareBatch() {
   await uploadQueue(files, async (entry) => {
-    entry.sha256 ??= await photoHash(entry.file);
+    try {
+      entry.sha256 ??= await photoHash(entry.file);
+    } catch (cause) {
+      if (cause.name !== "NotFoundError" && cause.name !== "NotReadableError") throw cause;
+      throw new Error(`Couldn't read ${entry.file.name}. Remove it or select it again.`, { cause });
+    }
   });
   const photos = new Map();
   const duplicates = [];

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from browser import BrowserTestCase
@@ -682,6 +683,25 @@ class PhotoTests(BrowserTestCase):
         expect(self.feedback).to_have_text(message)
         expect(self.upload).to_be_enabled()
         expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
+
+    def test_moved_photo_can_be_removed_to_upload_the_rest(self):
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.goto(EVENT_LINK)
+        with TemporaryDirectory() as directory:
+            walk = Path(directory) / "walk.png"
+            camp = Path(directory) / "camp.png"
+            walk.write_bytes(PNG)
+            camp.write_bytes(PNG)
+            self.page.locator("#files").set_input_files([walk, camp])
+            expect(self.page.locator(".preview")).to_have_count(2)
+            walk.rename(Path(directory) / "moved.png")
+            self.upload.click()
+            expect(self.feedback).to_contain_text("Couldn't read walk.png")
+            self.page.get_by_role("button", name="Remove walk.png").click()
+            self.upload.click()
+            expect(self.photos_heading).to_have_text("1 photo uploaded")
 
     def test_damaged_photo_never_starts_a_transfer(self):
         self.config["extensions"] = [".jpg"]
