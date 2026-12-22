@@ -52,9 +52,7 @@ function updateControls() {
   window.onbeforeunload = uploading || !complete ? warnBeforeLeaving : null;
 
   const count = `${files.length} photo${files.length === 1 ? "" : "s"}`;
-  const heading = $("photos-heading");
-  if (uploading) heading.textContent = "Uploading photos";
-  else if (!albumTicket) heading.textContent = files.length ? "Selected photos" : "Add photos";
+  if (!uploading && !albumTicket) $("photos-heading").textContent = files.length ? "Selected photos" : "Add photos";
 
   $("overall-progress").hidden = !uploading;
   $("clear").hidden = uploading || complete;
@@ -222,6 +220,7 @@ $("upload").onclick = async () => {
     for (const entry of files) if (!entry.outcome) entry.progress = 0;
   }
   uploading = true;
+  $("photos-heading").textContent = "Uploading photos";
   $("upload-summary").textContent = "";
   $("feedback").textContent = "";
   updateControls();
