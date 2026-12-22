@@ -49,7 +49,7 @@ function updateProgress() {
 }
 
 function updateControls() {
-  $("add-photos").hidden = !picker.selected;
+  $("add-photos").hidden = !picker.selected || picker.future;
   const locked = uploading || !!albumTicket;
   document.querySelector(".destination-actions").hidden = locked;
   const complete = files.every((entry) => entry.outcome);
@@ -70,7 +70,7 @@ function updateControls() {
   for (const button of document.querySelectorAll(".remove")) button.hidden = locked;
   $("clear").textContent = albumTicket ? "Start another upload" : "Clear";
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
-  $("upload").disabled = $("upload").hidden || signingOut || !picker.selected || picker.future;
+  $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
   $("upload").textContent = albumTicket ? "Retry failed photos" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
   $("album-link").hidden = uploading || !files.some((entry) => entry.outcome);

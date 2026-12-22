@@ -622,12 +622,14 @@ class PhotoTests(BrowserTestCase):
     def test_future_event_opens_at_start_without_reloading(self):
         self.page.clock.install(time="2024-06-30T23:29:00Z")
         self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files(PHOTO)
+        photos = self.page.locator("#add-photos")
         warning = self.page.locator("#event-warning")
         expect(warning).to_contain_text("1 July 2024 at 00:30")
-        expect(self.upload).to_be_disabled()
+        expect(photos).to_be_hidden()
         self.page.clock.fast_forward(61000)
         expect(warning).to_be_empty()
+        expect(photos).to_be_visible()
+        photos.get_by_label("Choose photos").set_input_files(PHOTO)
         expect(self.upload).to_be_enabled()
 
     def test_unavailable_uploads_explain_why_files_cannot_be_selected(self):
