@@ -329,7 +329,6 @@ h2 {
 }
 label,
 legend,
-.file-heading,
 .text-button,
 #link-status {
   font-size: 0.8125rem;
@@ -559,7 +558,7 @@ small {
 /* Photo selection */
 .file-heading {
   flex-wrap: wrap;
-  row-gap: 8px;
+  gap: 8px;
 }
 .file-heading h2 {
   margin: 0 auto 0 0;
@@ -732,7 +731,7 @@ label.text-button {
 #full-photo {
   display: block;
   max-width: 94vw;
-  max-height: 80dvh;
+  max-height: min(80dvh, 100dvh - 6rem);
   background: white;
 }
 
