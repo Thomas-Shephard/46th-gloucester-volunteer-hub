@@ -96,7 +96,10 @@ function showThumbnail(entry) {
   button.setAttribute("aria-label", "Enlarge " + entry.file.name);
   const img = button.querySelector("img");
   const fallback = entry.row.querySelector(".thumb");
-  img.onerror = () => button.replaceWith(fallback);
+  img.onerror = () => {
+    button.replaceWith(fallback);
+    entry.row.classList.add("no-preview");
+  };
   entry.url = URL.createObjectURL(entry.preview);
   img.src = entry.url;
   button.onclick = () => {
@@ -179,15 +182,15 @@ async function makeThumbnails() {
   if (makingThumbnails) return;
   makingThumbnails = true;
   try {
-    // Keep only small previews and decode one original at a time.
-    while (!uploading) {
-      const entry = files.find((file) => !file.outcome && file.preview === undefined);
+    while (true) {
+      const entry = files.find((file) => file.outcome !== "uploaded" && file.preview === undefined);
       if (!entry) break;
       try {
         const { photoPreview } = await import("./image.js");
         entry.preview = await photoPreview(entry.file);
       } catch {
         entry.preview = null;
+        entry.row.classList.add("no-preview");
         continue;
       }
       if (entry.row.isConnected) showThumbnail(entry);
@@ -242,7 +245,6 @@ $("upload").onclick = async () => {
     document.removeEventListener("visibilitychange", keepAwake);
     lock?.then((sentinel) => sentinel?.release());
     updateControls();
-    makeThumbnails();
   }
 };
 

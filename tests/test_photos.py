@@ -871,6 +871,25 @@ class PhotoTests(BrowserTestCase):
         expect(self.feedback).to_contain_text("2 duplicates skipped")
         self.assertEqual(len(starts), 3)
 
+    def test_duplicates_keep_their_previews_when_upload_starts_before_the_grid_loads(self):
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json={**VERIFIED, "duplicate": True}))
+        self.page.goto(EVENT_LINK)
+        self.page.evaluate("""() => {
+          const decode = window.createImageBitmap;
+          window.createImageBitmap = file => {
+            window.createImageBitmap = decode;
+            return new Promise(resolve => { window.resumePreview = () => resolve(decode(file)); });
+          };
+        }""")
+        other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
+        self.page.locator("#files").set_input_files([PHOTO, other])
+        self.page.wait_for_function("window.resumePreview !== undefined")
+        expect(self.page.get_by_text("other.png", exact=True)).to_be_hidden()
+        self.upload.click()
+        expect(self.feedback).to_have_text("2 duplicates skipped.")
+        self.page.evaluate("resumePreview()")
+        expect(self.page.get_by_role("button", name="Enlarge other.png")).to_be_visible()
+
     def test_duplicate_in_another_album_is_skipped(self):
         duplicate = {
             **VERIFIED,

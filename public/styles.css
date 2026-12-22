@@ -669,7 +669,7 @@ label.text-button {
   display: block;
   font-size: 0.75rem;
 }
-.file-row:has(img):not(.attention) strong {
+.file-row:not(.attention, .no-preview) strong {
   display: none;
 }
 .file-row.attention {
