@@ -105,6 +105,23 @@ class PhotoTests(BrowserTestCase):
         walk.click()
         expect(self.page.locator("#destination-summary")).to_be_visible()
 
+    def test_change_refreshes_expired_drive_choices_but_reuses_recent_results(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        saved = {"existing": "first", "title": "Walk", "startsAt": "2024-06-01T00:00:00Z", "sections": []}
+        refreshed = {**saved, "existing": "second", "title": "Hill walk"}
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [refreshed]}))
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [saved]}), times=1)
+        self.page.goto("/photos/")
+        row = self.page.locator(".event")
+        change = self.page.get_by_role("button", name="Change")
+        row.click()
+        change.click()
+        row.click()
+        expect(self.page.locator("#destination-title")).to_have_text("Walk")
+        self.page.clock.fast_forward(61 * 60 * 1000)
+        change.click()
+        expect(row).to_contain_text("Hill walk")
+
     def test_year_only_matches_offer_existing_and_separate_events(self):
         match = {
             "existing": "ticket",
@@ -259,14 +276,20 @@ class PhotoTests(BrowserTestCase):
         expect(panel).to_contain_text("Latest")
 
     def test_failed_lookup_leaves_new_album_available(self):
-        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(status=503, json={}))
-        self.page.goto("/photos/")
-        self.page.get_by_text("New event", exact=True).click()
-        self.page.locator("#album-name").fill("Camp")
-        self.page.get_by_label("Cubs", exact=True).check()
-        self.page.locator("#album-date").fill("2024-05-01")
-        expect(self.page.locator("#album-matches")).to_contain_text("Couldn't check")
-        expect(self.page.locator("#album-name")).to_be_editable()
+        for status, message in [(401, "Sign-in expired"), (503, "Please try again later")]:
+            with self.subTest(status=status):
+                self.page.route(
+                    "**/api/album-matches?*",
+                    lambda r, *, code=status: r.fulfill(status=code, json={}),
+                    times=1,
+                )
+                self.page.goto("/photos/")
+                self.page.get_by_text("New event", exact=True).click()
+                self.page.locator("#album-name").fill("Camp")
+                self.page.get_by_label("Cubs", exact=True).check()
+                self.page.locator("#album-date").fill("2024-05-01")
+                expect(self.page.locator("#match-status")).to_contain_text(message)
+                expect(self.page.locator("#album-name")).to_be_editable()
 
     def test_startup_retry_reopens_the_picker(self):
         self.page.route("/api/config", lambda route: route.fulfill(status=503), times=1)

@@ -2,6 +2,9 @@ import { api } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
 
+// Drive album tickets last an hour. Leave time to start the upload.
+const REFRESH_AFTER = 55 * 60 * 1000;
+
 export function createPicker(config, onChange) {
   let selected = null;
   const eventYear = $("event-year");
@@ -11,6 +14,7 @@ export function createPicker(config, onChange) {
   const albumName = $("album-name");
   const albumDate = $("album-date");
   const albumYear = $("album-year");
+  const yearOnly = $("year-only");
   const sectionsField = $("album-sections");
   const panel = $("album-matches");
   const matchStatus = $("match-status");
@@ -35,7 +39,7 @@ export function createPicker(config, onChange) {
     albumYear.value = previous;
   }
 
-  async function open() {
+  function open() {
     for (const name of config.album_sections) {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -50,18 +54,21 @@ export function createPicker(config, onChange) {
     eventYear.value = eventYear.max;
     $("destination-chooser").addEventListener("focusin", updateDates);
 
+    return showMode();
+  }
+
+  function showMode() {
+    const newAlbum = $("choose-new").checked;
+    $("existing-event-panel").hidden = newAlbum;
+    newAlbumPanel.hidden = !newAlbum;
+    if (newAlbum) return editAlbum();
+    lookup = null;
+    panel.hidden = true;
     return loadEvents();
   }
 
   function selectDestination(choice) {
     selected = choice;
-    const newAlbum = $("choose-new").checked;
-    if (!newAlbum) {
-      panel.hidden = true;
-      lookup = null;
-    }
-    $("existing-event-panel").hidden = newAlbum;
-    newAlbumPanel.hidden = !newAlbum;
     onChange();
   }
 
@@ -90,7 +97,7 @@ export function createPicker(config, onChange) {
       editAlbum();
       albumName.focus();
     } else {
-      selectDestination(null);
+      loadEvents();
       $("search").focus();
     }
   };
@@ -99,7 +106,7 @@ export function createPicker(config, onChange) {
   async function loadEvents() {
     selectDestination(null);
     const year = eventYear.valueAsNumber;
-    if (eventRequest?.year === year) return;
+    if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) return;
     list.replaceChildren();
     if (!eventYear.checkValidity()) {
       eventRequest = null;
@@ -107,7 +114,7 @@ export function createPicker(config, onChange) {
       status.textContent = `Enter a year between ${config.founding_year} and ${eventYear.max}.`;
       return;
     }
-    const request = { year };
+    const request = { year, refreshAt: Date.now() + REFRESH_AFTER };
     eventRequest = request;
     status.role = "status";
     status.textContent = "Loading events...";
@@ -165,20 +172,19 @@ export function createPicker(config, onChange) {
     status.textContent = list.hidden ? "No events found." : "";
   }
 
-  eventYear.onchange = () => loadEvents();
+  eventYear.onchange = loadEvents;
   $("search").oninput = $("event-month").onchange = () => {
     if (list.childElementCount) filterEvents();
   };
-  $("choose-existing").onchange = () => loadEvents();
-
-  $("choose-new").onchange = editAlbum;
+  $("choose-existing").onchange = showMode;
+  $("choose-new").onchange = showMode;
   albumName.oninput = updateDraft;
   albumDate.onchange = () => {
     updateDates();
     editAlbum();
   };
   albumYear.onchange = editAlbum;
-  $("year-only").onchange = editAlbum;
+  yearOnly.onchange = editAlbum;
 
   sectionsField.onchange = ({ target }) => {
     for (const input of sectionsField.elements) {
@@ -189,7 +195,7 @@ export function createPicker(config, onChange) {
   };
 
   function selectedSections() {
-    return Array.from(sectionsField.elements).filter((input) => input.checked).map((input) => input.value);
+    return Array.from(sectionsField.querySelectorAll(":checked"), input => input.value);
   }
 
   const touched = new Set();
@@ -204,7 +210,7 @@ export function createPicker(config, onChange) {
   function readAlbum() {
     const sections = selectedSections();
     const name = albumName.value.trim();
-    const date = $("year-only").checked ? null : albumDate.value;
+    const date = yearOnly.checked ? null : albumDate.value;
     if (!name && touched.has(albumName)) return albumError(albumName, "Enter an event name.");
     if (/[\x00-\x1f/\\:*?"<>|]/.test(name) || name.endsWith("."))
       return albumError(albumName, "Remove special characters or the final full stop from the album name.");
@@ -233,24 +239,33 @@ export function createPicker(config, onChange) {
 
   let lookup;
   function editAlbum() {
-    const yearOnly = $("year-only").checked;
-    $("start-field").hidden = yearOnly;
-    albumDate.disabled = yearOnly;
-    $("year-field").hidden = !yearOnly;
-    albumYear.disabled = !yearOnly;
-    if (config.uploads_enabled && sectionsField.querySelector(":checked") && (yearOnly || albumDate.validity.valid)) {
-      findMatches(yearOnly ? albumYear.value : albumDate.value);
-    } else {
-      panel.hidden = true;
+    const byYear = yearOnly.checked;
+    $("start-field").hidden = byYear;
+    albumDate.disabled = byYear;
+    $("year-field").hidden = !byYear;
+    albumYear.disabled = !byYear;
+
+    const hasSection = sectionsField.querySelector(":checked");
+    if (!config.uploads_enabled || !hasSection || (!byYear && !albumDate.validity.valid)) {
       lookup = null;
+      panel.hidden = true;
       updateDraft();
+      return;
     }
+    const query = byYear ? "year=" + albumYear.value : "day=" + albumDate.value;
+    if (lookup?.query === query && Date.now() < lookup.refreshAt) {
+      if (lookup.matches) renderMatches(lookup.matches);
+      updateDraft();
+      return;
+    }
+    return findMatches(query);
   }
 
   function updateDraft() {
     const draft = readAlbum();
     separate.disabled = !draft;
-    selectDestination(lookup?.needsChoice ? null : draft);
+    const awaitingChoice = lookup && !panel.hidden;
+    selectDestination(awaitingChoice ? null : draft);
   }
 
   separate.onclick = () => {
@@ -258,14 +273,8 @@ export function createPicker(config, onChange) {
     if (draft) showSummary(draft);
   };
 
-  async function findMatches(value) {
-    if (lookup?.value === value) {
-      if (lookup.matches) renderMatches(lookup);
-      updateDraft();
-      return;
-    }
-
-    const request = { value, needsChoice: true };
+  async function findMatches(query) {
+    const request = { query, refreshAt: Date.now() + REFRESH_AFTER };
     lookup = request;
     matchingEvents.replaceChildren();
     separate.hidden = true;
@@ -274,30 +283,28 @@ export function createPicker(config, onChange) {
     panel.hidden = false;
     updateDraft();
     try {
-      const field = $("year-only").checked ? "year" : "day";
-      request.matches = (await api(`/api/album-matches?${field}=${value}`)).matches;
-    } catch {
+      request.matches = (await api("/api/album-matches?" + query)).matches;
+    } catch (error) {
       if (lookup !== request) return;
       matchStatus.role = "alert";
-      matchStatus.textContent = "Couldn't check for existing events.";
+      matchStatus.textContent = error.message;
       lookup = null;
       updateDraft();
       return;
     }
     if (lookup !== request) return;
-    renderMatches(request);
+    renderMatches(request.matches);
     updateDraft();
   }
 
-  function renderMatches(request) {
+  function renderMatches(matches) {
     const sections = selectedSections();
     const wholeGroup = sections.includes("Whole Group");
     matchingEvents.replaceChildren();
-    for (const match of request.matches) {
+    for (const match of matches) {
       const shared = match.sections.some((name) => name === "Whole Group" || sections.includes(name));
       if (!wholeGroup && match.sections.length && !shared) continue;
-      const start = match.startsAt ? new Date(match.startsAt) : null;
-      const button = eventRow(match, start);
+      const button = eventRow(match, match.startsAt ? new Date(match.startsAt) : null);
       button.onclick = () => {
         if (match.existing) lookup = null;
         showSummary(match);
@@ -306,8 +313,7 @@ export function createPicker(config, onChange) {
     }
     const count = matchingEvents.childElementCount;
     panel.hidden = !count;
-    request.needsChoice = count > 0;
-    separate.hidden = !request.needsChoice;
+    separate.hidden = !count;
     matchStatus.textContent = count === 1 ? "Is this your event?" : "Is one of these your event?";
   }
 
