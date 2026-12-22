@@ -395,6 +395,13 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.json(), {"detail": "Sign-in configuration is incomplete."})
 
+    def test_signed_out_api_response_has_security_headers(self):
+        response = self.client.get("/api/links")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["x-robots-tag"], "noindex, nofollow")
+        self.assertIn("form-action 'self'", response.headers["content-security-policy"])
+        self.assertEqual(response.headers["permissions-policy"], "camera=(), microphone=(), geolocation=()")
+
     def test_login_preserves_the_local_path_and_query(self):
         target = "/photos/?event=a%26b&year=2024"
         query = self.start_login(return_to=target)

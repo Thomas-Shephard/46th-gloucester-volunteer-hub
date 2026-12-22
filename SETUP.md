@@ -73,6 +73,8 @@ npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
 
+Once HTTPS works, add a Cloudflare response header rule for HTTPS requests to `volunteers.<domain>` only. Set `Strict-Transport-Security` to `max-age=31536000`.
+
 Pause uploads until the import finishes. Rename `.local/photo-index` if it already exists. Put the production archive ID and service account credentials in `.dev.vars.production`.
 
 Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID.
