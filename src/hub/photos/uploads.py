@@ -89,10 +89,17 @@ async def find_or_reserve_photo(request, album, digest, size, owner, original=No
     else:
         file_id = await drive.new_id(request)
 
-    reserved = await upload_index.reserve_photo(request, root_id, digest, file_id, owner, original, size)
-    if not reserved:
-        raise HTTPException(409, "Another upload has this photo. Please try again shortly.")
-    return reserved
+    reserved = await upload_index.reserve_photo(request, root_id, digest, file_id, owner, original, size=size)
+    if reserved:
+        return reserved
+
+    if row and original and original != digest:
+        other = await upload_index.find_photo(request, root_id, digest, original, exclude=row["file_id"])
+        if other:
+            if await resolve_indexed_photo(request, album, other, digest, size, original) is None:
+                return None
+            raise HTTPException(409, "Conflicting uploads. Ask a group admin to check this photo.")
+    raise HTTPException(409, "Another upload has this photo. Please try again shortly.")
 
 
 async def resolve_indexed_photo(request, album, row, digest, size, original) -> str | None:

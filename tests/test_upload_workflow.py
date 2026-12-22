@@ -148,11 +148,39 @@ class IndexedPhotoTests(IndexTestCase):
             ):
                 await uploads.find_or_reserve_photo(self.request, ALBUM, "a" * 64, 10, "owner")
 
+    async def test_retry_checks_the_original_when_the_matching_jpeg_never_arrived(self):
+        await idx.reserve_photo(self.request, ROOT, "first", "one", "a", "original", size=10)
+        token = await self.begin_upload("one", "first", 10, owner="a")
+        await idx.reserve_photo(self.request, ROOT, "second", "two", "b", "other", size=8)
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        file = {
+            "id": "one",
+            "parents": ["folder"],
+            "sha256Checksum": "first",
+            "size": "10",
+            "appProperties": {"uploadToken": token},
+        }
+
+        with (
+            patch.object(drive, "request_json", side_effect=HTTPException(409)),
+            self.assertRaises(HTTPException) as conflict,
+        ):
+            await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
+        self.assertEqual(conflict.exception.status_code, 409)
+
+        with patch.object(drive, "request_json", side_effect=[HTTPException(409), file]):
+            result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "c", "original")
+
+        self.assertIsNone(result)
+        self.assertEqual(
+            self.db.execute("SELECT file_id FROM photos WHERE verified_at IS NOT NULL").fetchone()[0], "one"
+        )
+
     async def test_late_transfer_is_not_a_duplicate_of_the_replacement_original(self):
-        await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", 10)
+        await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", size=10)
         token = await self.begin_upload("file", "same", 10, owner="a")
         self.db.execute("UPDATE photos SET expires_at = 0")
-        await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", 10)
+        await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", size=10)
         file = {
             "id": "file",
             "parents": ["folder"],
@@ -170,10 +198,10 @@ class IndexedPhotoTests(IndexTestCase):
         self.assertEqual(result, "fresh")
 
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
-        await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", 10)
+        await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", size=10)
         token = await self.begin_upload("file", "first", 10, owner="a")
         self.db.execute("UPDATE photos SET expires_at = 0")
-        await idx.reserve_photo(self.request, ROOT, "second", "file", "b", "original", 8)
+        await idx.reserve_photo(self.request, ROOT, "second", "file", "b", "original", size=8)
         second = await self.begin_upload("file", "second", 8, owner="b")
         file = {
             "id": "file",
@@ -389,7 +417,7 @@ class DuplicateTests(UploadTestCase):
 
     async def test_duplicate_checks_stored_size_after_recompression(self):
         original, stored = "a" * 64, "b" * 64
-        await idx.reserve_photo(self.request, ROOT, stored, "file", "owner", original, 7)
+        await idx.reserve_photo(self.request, ROOT, stored, "file", "owner", original, size=7)
         await idx.confirm_upload(
             self.request, ROOT, stored, "file", await self.begin_upload("file", stored, 7, "old"), 7, "old"
         )
