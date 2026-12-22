@@ -10,7 +10,6 @@ let files = [];
 let albumTicket = null;
 let uploading = false;
 let signingOut = false;
-let repeatedPhotos = 0;
 
 async function start() {
   try {
@@ -127,7 +126,6 @@ function clearSelection() {
   files.forEach(removeRow);
   files = [];
   $("upload-summary").textContent = "";
-  repeatedPhotos = 0;
   albumTicket = null;
 }
 
@@ -169,7 +167,7 @@ async function makeThumbnails() {
   makingThumbnails = true;
   try {
     while (true) {
-      const entry = files.find((file) => !file.outcome && file.preview === undefined);
+      const entry = files.find((file) => file.preview === undefined);
       if (!entry) break;
       try {
         const { photoPreview } = await import("./image.js");
@@ -254,16 +252,11 @@ async function prepareBatch() {
   await uploadQueue(files, async (entry) => {
     entry.sha256 ??= await photoHash(entry.file);
   });
-  const seen = new Set();
-  files = files.filter((entry) => {
-    if (seen.has(entry.sha256)) {
-      removeRow(entry);
-      repeatedPhotos++;
-      return false;
-    }
-    seen.add(entry.sha256);
-    return true;
-  });
+  const unique = new Map();
+  for (const entry of files) {
+    if (!unique.has(entry.sha256)) unique.set(entry.sha256, entry);
+  }
+  const photos = Array.from(unique.values(), ({ file }) => ({ name: file.name, size: file.size }));
 
   const selected = picker.selected;
   const query = selected.id ? `?event_year=${selected.year}` : "";
@@ -271,10 +264,18 @@ async function prepareBatch() {
     event_id: selected.id,
     existing: selected.existing,
     album: selected.album,
-    photos: files.map((e) => ({ name: e.file.name, size: e.file.size })),
+    photos,
   });
   selected.folder_url = result.folder_url;
   albumTicket = result.album;
+  let index = 0;
+  for (const entry of files) {
+    if (unique.get(entry.sha256) === entry) entry.index = index++;
+    else {
+      entry.outcome = "duplicate";
+      showStatus(entry, entry.outcome);
+    }
+  }
   updateControls();
   return result.access;
 }
@@ -302,11 +303,11 @@ async function uploadBatch() {
   }
 
   const errors = new Set();
-  await uploadQueue(files, async (entry, index) => {
+  await uploadQueue(files, async (entry) => {
     if (entry.outcome) return;
     try {
       showStatus(entry, "uploading");
-      const result = await uploadPhoto(entry, index, requestUpload);
+      const result = await uploadPhoto(entry, requestUpload);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
       showStatus(entry, entry.outcome);
@@ -319,7 +320,7 @@ async function uploadBatch() {
   if (errors.size) $("feedback").textContent = [...errors].join(" ");
 }
 
-async function uploadPhoto(entry, index, requestUpload) {
+async function uploadPhoto(entry, requestUpload) {
   const complete = () => photoRequest("/api/uploads/complete", { receipt: entry.receipt });
   if (entry.receipt) {
     // A lost response can leave a finished upload waiting for verification.
@@ -337,7 +338,7 @@ async function uploadPhoto(entry, index, requestUpload) {
     photo: { name: entry.file.name.replace(/\.[^.]+$/, ".jpg"), size: copy.size },
     original_sha256: entry.sha256,
     sha256: await photoHash(copy),
-    index,
+    index: entry.index,
   });
   if (session.duplicate) return session;
   if (!session.receipt) throw new Error("Drive upload receipt missing. Please retry.");
@@ -352,11 +353,8 @@ async function uploadPhoto(entry, index, requestUpload) {
 }
 
 function uploadSummary() {
-  const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
-  for (const entry of files) {
-    counts[entry.outcome || "failed"]++;
-    if (entry.outcome) removeRow(entry);
-  }
+  const counts = { uploaded: 0, duplicate: 0, failed: 0 };
+  for (const entry of files) counts[entry.outcome || "failed"]++;
   const { uploaded, duplicate, failed } = counts;
   const skipped = duplicate ? `${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped` : "";
   const heading = $("photos-heading");
