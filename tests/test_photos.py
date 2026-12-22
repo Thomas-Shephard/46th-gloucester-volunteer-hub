@@ -60,6 +60,11 @@ class PhotoTests(BrowserTestCase):
         self.summary = self.page.locator("#upload-summary")
         self.feedback = self.page.locator("#feedback")
 
+    def mock_successful_upload(self):
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+
     def open_new_event(self):
         self.page.goto("/photos/")
         self.page.get_by_role("radio", name="New event").check()
@@ -625,12 +630,10 @@ class PhotoTests(BrowserTestCase):
 
     def test_jpeg_and_png_uploads_are_upright_with_only_capture_times(self):
         self.config["extensions"] = [".jpg", ".png"]
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/drive", lambda r: r.fulfill(status=200))
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
-        self.page.goto(EVENT_LINK)
+        self.mock_successful_upload()
         for ext in ("jpg", "png"):
             with self.subTest(ext=ext):
+                self.page.goto(EVENT_LINK)
                 self.page.locator("#files").set_input_files(
                     Path(__file__).parent / "fixtures" / f"metadata.{ext}"
                 )
@@ -672,9 +675,7 @@ class PhotoTests(BrowserTestCase):
         source = (Path(__file__).parent / "fixtures" / "metadata.heic").read_bytes()
         photo: FilePayload = {"name": "camp.HEIC", "mimeType": "image/heic", "buffer": source}
         unsupported: FilePayload = {"name": "other.heif", "mimeType": "image/heif", "buffer": b"bad"}
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/drive", lambda r: r.fulfill(status=200))
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.mock_successful_upload()
         self.page.goto(EVENT_LINK)
         self.page.evaluate("""() => {
           const decode = window.createImageBitmap;
@@ -773,9 +774,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
 
     def test_moved_photo_can_be_removed_to_upload_the_rest(self):
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/drive", lambda r: r.fulfill(status=200))
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.mock_successful_upload()
         self.page.goto(EVENT_LINK)
         with TemporaryDirectory() as directory:
             walk = Path(directory) / "walk.png"
@@ -816,9 +815,7 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_label("Cubs", exact=True).check()
         self.page.get_by_label("Start date").fill("2024-06-01")
         self.page.get_by_role("button", name="Confirm event").click()
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/drive", lambda r: r.fulfill(status=200))
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.mock_successful_upload()
         self.page.locator("#files").set_input_files(PHOTO)
         with self.page.expect_request("/api/uploads/batch") as batch:
             self.upload.click()
@@ -1109,7 +1106,7 @@ class PhotoTests(BrowserTestCase):
         self.assertEqual(receipts, ["pending", "pending"])
         self.assertEqual(transfers, ["PUT"])
 
-    def test_verification_conflicts_show_one_message_for_the_batch(self):
+    def test_verification_conflicts_show_one_message_and_allow_starting_over(self):
         message = "Could not verify this upload. Please check the album before retrying."
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
         self.page.route("/drive", lambda r: r.fulfill(status=200))
@@ -1119,6 +1116,11 @@ class PhotoTests(BrowserTestCase):
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 photos failed")
         expect(self.feedback).to_have_text(message)
+        self.page.get_by_role("button", name="Start over").click()
+        expect(self.page.locator(".file-row")).to_have_count(0)
+        expect(self.page.get_by_label("Choose photos")).to_be_focused()
+        expect(self.page.get_by_role("button", name="Change")).to_be_enabled()
+        expect(self.feedback).to_be_empty()
 
     def test_sign_in_expiry_preserves_verification_warnings(self):
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
@@ -1172,7 +1174,6 @@ class PhotoTests(BrowserTestCase):
         expect(self.summary).to_have_text("1 uploaded · 1 duplicate skipped")
         expect(self.page.locator(".preview")).to_have_count(3)
         expect(self.page.locator('[data-state="failed"]')).to_have_count(1)
-        expect(self.page.get_by_role("button", name="Start over")).to_be_visible()
         expect(self.upload).to_have_text("Retry")
         expect(self.upload).to_be_focused()
         expect(self.page.locator("#files")).to_be_disabled()
