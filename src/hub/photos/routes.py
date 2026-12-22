@@ -209,14 +209,8 @@ async def shared_album(link_id: str, request: Request):
         "album:" + key,
     )
     result = album.model_dump()
-    if folder:
-        try:
-            await drive.verify_folder(request, folder["folder_id"])
-        except HTTPException as exc:
-            if exc.status_code != 409:
-                raise
-        else:
-            result["folder_url"] = drive.FOLDER_URL + folder["folder_id"]
+    if folder and await drive.cached_folder_is_valid(request, folder["folder_id"]):
+        result["folder_url"] = drive.FOLDER_URL + folder["folder_id"]
     return result
 
 
@@ -250,9 +244,14 @@ async def event_choices(
     for year in years:
         folders = await drive.event_folders(request, root, year)
         for key, folder in folders.items():
+            if key in choices:
+                choice = choices[key]
+                url = drive.FOLDER_URL + folder.id
+                if "folder_url" in choice and choice["folder_url"] != url:
+                    raise HTTPException(409, drive.DUPLICATE_FOLDERS)
+                choice["folder_url"] = url
+                continue
             if key in published:
-                if key in choices:
-                    choices[key]["folder_url"] = drive.FOLDER_URL + folder.id
                 continue
             date = folder.day
             if date is None:

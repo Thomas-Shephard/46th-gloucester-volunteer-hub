@@ -369,13 +369,30 @@ class EventMatchingTests(UploadTestCase):
         self.assertEqual(matches[-1]["id"], "camp")
         self.assertEqual(matches[-1]["year"], 2023)
 
-    def test_only_browsing_shows_upcoming_scoutworks_events(self):
+    def test_new_year_matches_reject_conflicting_folders_for_one_event(self):
+        camp = Event(id="camp", title="Camp", sections=[], startsAt="2023-12-31T10:00:00Z", endsAt=None)
+        folders = [
+            {"live:camp": drive.EventFolder("first", "Cubs", date(2023, 12, 31), "Camp")},
+            {"live:camp": drive.EventFolder("second", "Cubs", date(2024, 1, 1), "Camp")},
+        ]
+        with (
+            patch("src.hub.scoutworks.events_for", side_effect=[[camp], []]),
+            patch.object(drive, "event_folders", side_effect=folders),
+        ):
+            response = self.client.get("/api/album-matches?day=2024-01-01")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], drive.DUPLICATE_FOLDERS)
+
+    def test_rescheduled_event_cannot_be_selected_through_its_old_folder(self):
         event = Event(id="camp", title="Camp", sections=[], startsAt="2024-07-02T10:00:00Z", endsAt=None)
-        folder = drive.EventFolder("id", "Cubs", date(2024, 7, 2), "Walk")
+        folders = {
+            "live:camp": drive.EventFolder("old", "Cubs", date(2024, 7, 1), "Camp"),
+            "manual:walk": drive.EventFolder("id", "Cubs", date(2024, 7, 2), "Walk"),
+        }
         with (
             patch("src.hub.photos.routes.datetime", wraps=datetime) as clock,
             patch("src.hub.scoutworks.events_for", return_value=[event]),
-            patch.object(drive, "event_folders", return_value={"manual:walk": folder}),
+            patch.object(drive, "event_folders", return_value=folders),
         ):
             clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
             choices = self.client.get("/api/events?year=2024").json()["events"]
