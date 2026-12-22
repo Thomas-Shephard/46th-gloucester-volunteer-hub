@@ -119,8 +119,10 @@ class PhotoTests(BrowserTestCase):
         expect(share).to_be_hidden()
         self.page.get_by_role("button", name="Confirm event").click()
         expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
+        self.page.keyboard.press("Tab")
+        expect(share).to_be_focused()
         with self.page.expect_request("/api/album-links") as request:
-            share.click()
+            self.page.keyboard.press("Enter")
         self.assertEqual(request.value.post_data_json, album)
         self.page.wait_for_function("window.shared")
         url = self.page.evaluate("window.shared")
