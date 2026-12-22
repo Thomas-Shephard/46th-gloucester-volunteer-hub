@@ -127,19 +127,14 @@ async def verify_indexed_photo(request, album, row, digest, size):
     ):
         raise HTTPException(409, "The indexed photo changed in Drive. Check the archive before retrying.")
     parent = file["parents"][0]
-    result = {"verified": True, "duplicate": True}
     if parent != album["folder"]:
-        folder = await drive.verify_folder(request, parent, fields="name")
-        result.update(
-            current_album=folder.get("name", "Photo archive"),
-            current_url=drive.FOLDER_URL + parent,
-        )
+        await drive.verify_folder(request, parent)
     if pending:
         token = file.get("appProperties", {}).get("uploadToken")
         await upload_index.confirm_upload(
             request, album["root"], checksum, file["id"], token, int(file["size"]), parent
         )
-    return result
+    return {"verified": True, "duplicate": True}
 
 
 def upload_name(album, index, caption):

@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi import HTTPException
 from helpers import CONFIG, sign_in
@@ -329,14 +329,14 @@ class DuplicateTests(UploadTestCase):
         verify.assert_awaited_once()
         upload.assert_not_awaited()
 
-    def test_duplicate_links_to_its_existing_album(self):
+    def test_duplicate_in_another_album_verifies_its_folder_and_skips_upload(self):
         ticket = album_ticket()
         other = {"id": "other-file", "size": "10", "sha256Checksum": "a" * 64, "parents": ["other-album"]}
         self.db.execute(
             "INSERT INTO photos (root_id, sha256, file_id) VALUES (?,?,?)", (ROOT, "a" * 64, "other-file")
         )
         with (
-            patch.object(drive, "verify_folder", return_value={"name": "Summer camp"}),
+            patch.object(drive, "verify_folder") as verify,
             patch.object(drive, "request_json", return_value=other) as remote,
             patch.object(drive, "start_resumable_upload") as upload,
         ):
@@ -345,10 +345,8 @@ class DuplicateTests(UploadTestCase):
                 json=upload_body(ticket),
             )
         self.assertEqual(result.status_code, 200)
-        detail = result.json()
-        self.assertTrue(detail["duplicate"])
-        self.assertEqual(detail["current_album"], "Summer camp")
-        self.assertEqual(detail["current_url"], drive.FOLDER_URL + "other-album")
+        self.assertEqual(result.json(), {"verified": True, "duplicate": True})
+        verify.assert_any_await(ANY, "other-album")
         remote.assert_awaited_once()
         upload.assert_not_awaited()
 
