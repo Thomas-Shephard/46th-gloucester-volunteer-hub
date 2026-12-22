@@ -44,9 +44,9 @@ function updateProgress() {
 
 function updateControls() {
   $("add-photos").hidden = !picker.selected || picker.future;
-  const locked = uploading || !!albumTicket;
   const complete = files.every((entry) => entry.outcome);
-  $("change-destination").disabled = uploading || (!!albumTicket && !complete);
+  const locked = uploading || (!!albumTicket && !complete);
+  $("change-destination").disabled = locked;
   window.onbeforeunload = uploading || !complete ? warnBeforeLeaving : null;
 
   const count = `${files.length} photo${files.length === 1 ? "" : "s"}`;
@@ -55,12 +55,13 @@ function updateControls() {
   else if (!albumTicket) heading.textContent = files.length ? "Selected photos" : "Add photos";
 
   $("overall-progress").hidden = !uploading;
-  $("clear").hidden = !files.length || uploading;
+  $("clear").hidden = uploading || complete;
+  $("clear").textContent = albumTicket ? "Start over" : "Clear";
   $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
   $("dropzone").className = files.length ? "text-button" : "dropzone";
   $("files").disabled = locked || !config.uploads_enabled;
-  $("dropzone").hidden = locked || !config.uploads_enabled;
-  for (const button of document.querySelectorAll(".remove")) button.hidden = locked;
+  $("dropzone").hidden = $("files").disabled;
+  for (const button of document.querySelectorAll(".remove")) button.hidden = uploading || !!albumTicket;
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
   $("upload").textContent = albumTicket ? "Retry" : "Upload " + count;
@@ -136,7 +137,7 @@ function selectionChanged() {
 }
 
 function addFiles(incoming) {
-  if (uploading || albumTicket || !config.uploads_enabled) return;
+  if ($("files").disabled || !incoming.length) return;
   let skipped = 0;
   for (const file of incoming) {
     const ext = "." + file.name.split(".").pop().toLowerCase();
@@ -146,11 +147,12 @@ function addFiles(incoming) {
       file.size > config.max_file_bytes ||
       file.name.length > 255 ||
       /[\x00-\x1f/\\]/.test(file.name) ||
-      files.length >= config.max_files
+      (!albumTicket && files.length >= config.max_files)
     ) {
       skipped++;
       continue;
     }
+    if (albumTicket) clearSelection();
     files.push(addRow({ file }));
   }
   selectionChanged();
