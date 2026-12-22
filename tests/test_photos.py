@@ -110,7 +110,7 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK + "&from=home#upload-heading")
         expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
         share = self.page.get_by_role("button", name="Share", exact=True)
-        link = self.page.get_by_role("link", name="Open album in Drive")
+        link = self.page.get_by_role("link", name="Open in Drive")
         expect(link).to_have_attribute("href", FOLDER_URL)
         share.click()
         self.assertEqual(self.page.evaluate("window.shared"), "https://hub.test" + EVENT_LINK)
@@ -916,9 +916,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
         change = self.page.get_by_role("button", name="Change")
         expect(change).to_be_disabled()
-        expect(self.page.get_by_role("link", name="Open album in Drive")).to_have_attribute(
-            "href", FOLDER_URL
-        )
+        expect(self.page.get_by_role("link", name="Open in Drive")).to_have_attribute("href", FOLDER_URL)
         with self.page.expect_request("/api/uploads/complete") as retry:
             self.page.get_by_role("button", name="Retry failed photos").click()
         self.assertEqual(retry.value.post_data_json, {"receipt": "pending"})
