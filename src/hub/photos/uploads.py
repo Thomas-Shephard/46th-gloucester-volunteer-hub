@@ -1,6 +1,7 @@
 import hashlib
 import re
 import secrets
+from typing import Literal
 
 from fastapi import HTTPException
 
@@ -83,11 +84,12 @@ async def find_or_reserve_photo(request, album, digest, size, owner, original=No
     root_id = album["root"]
     row = await upload_index.find_photo(request, root_id, digest, original)
     if row:
-        file_id = await resolve_indexed_photo(request, album, row, digest, size, original)
-        if file_id is None:
+        match = await resolve_indexed_photo(request, album, row, digest, size, original)
+        if match == "duplicate":
             return None
-    else:
-        file_id = await drive.new_id(request)
+        if match == "different":
+            row = None
+    file_id = row["file_id"] if row else await drive.new_id(request)
 
     reserved = await upload_index.reserve_photo(request, root_id, digest, file_id, owner, original, size=size)
     if reserved:
@@ -96,13 +98,17 @@ async def find_or_reserve_photo(request, album, digest, size, owner, original=No
     if row and original and original != digest:
         other = await upload_index.find_photo(request, root_id, digest, original, exclude=row["file_id"])
         if other:
-            if await resolve_indexed_photo(request, album, other, digest, size, original) is None:
+            match = await resolve_indexed_photo(request, album, other, digest, size, original)
+            if match == "duplicate":
                 return None
-            raise HTTPException(409, "Conflicting uploads. Ask a group admin to check this photo.")
+            if match == "missing":
+                raise HTTPException(409, "Conflicting uploads. Ask a group admin to check this photo.")
     raise HTTPException(409, "Another upload has this photo. Please try again shortly.")
 
 
-async def resolve_indexed_photo(request, album, row, digest, size, original) -> str | None:
+async def resolve_indexed_photo(
+    request, album, row, digest, size, original
+) -> Literal["duplicate", "missing", "different"]:
     pending = row["reservation_owner"] is not None
     try:
         file = await drive.request_json(
@@ -111,7 +117,7 @@ async def resolve_indexed_photo(request, album, row, digest, size, original) -> 
         )
     except HTTPException as exc:
         if pending and exc.status_code == 409:
-            return row["file_id"]
+            return "missing"
         raise
 
     checksum = file.get("sha256Checksum")
@@ -141,8 +147,8 @@ async def resolve_indexed_photo(request, album, row, digest, size, original) -> 
             request, album["root"], checksum, file["id"], token, int(file["size"]), parent
         )
         if {checksum, uploaded_original}.isdisjoint({digest, original or digest}):
-            return await drive.new_id(request)
-    return None
+            return "different"
+    return "duplicate"
 
 
 def upload_name(album, index, caption):

@@ -197,6 +197,33 @@ class IndexedPhotoTests(IndexTestCase):
             )
         self.assertEqual(result, "fresh")
 
+    async def test_late_confirmation_clears_a_conflict_for_retry(self):
+        await idx.reserve_photo(self.request, ROOT, "first", "one", "a", "old", size=10)
+        token = await self.begin_upload("one", "first", 10, owner="a")
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        await idx.reserve_photo(self.request, ROOT, "first", "one", "b", "new", size=10)
+        await idx.reserve_photo(self.request, ROOT, "second", "two", "c", "other", size=8)
+        self.db.execute("UPDATE photos SET expires_at = 0")
+        file = {
+            "id": "one",
+            "parents": ["folder"],
+            "sha256Checksum": "first",
+            "size": "10",
+            "appProperties": {"uploadToken": token},
+        }
+
+        with (
+            patch.object(drive, "request_json", side_effect=[HTTPException(409), file, HTTPException(409)]),
+            patch.object(drive, "new_id") as new_id,
+        ):
+            with self.assertRaises(HTTPException) as conflict:
+                await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "d", "new")
+            self.assertEqual(conflict.exception.status_code, 409)
+            self.assertIn("try again", conflict.exception.detail)
+            result = await uploads.find_or_reserve_photo(self.request, ALBUM, "second", 8, "d", "new")
+            self.assertEqual(result, "two")
+            new_id.assert_not_awaited()
+
     async def test_retry_confirms_the_encoding_that_reached_drive(self):
         await idx.reserve_photo(self.request, ROOT, "first", "file", "a", "original", size=10)
         token = await self.begin_upload("file", "first", 10, owner="a")
