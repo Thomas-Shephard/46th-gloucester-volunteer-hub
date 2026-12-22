@@ -274,8 +274,8 @@ class AlbumLinkTests(UploadTestCase):
         self.album = {"name": "Walk", "sections": ["Cubs", "Scouts"], "year": 2024, "date": None}
         self.batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
 
-    def share_link(self):
-        response = self.client.post(self.url, json=self.album)
+    def share_link(self, album):
+        response = self.client.post(self.url, json=album)
         self.assertEqual(response.status_code, 200, response.text)
         return f"{self.url}/{response.json()['id']}"
 
@@ -295,7 +295,7 @@ class AlbumLinkTests(UploadTestCase):
         self.assertEqual(len(links), 2)
 
     def test_shared_link_opens_the_folder_after_the_first_batch(self):
-        url = self.share_link()
+        url = self.share_link(self.album)
         with (
             patch.object(drive, "find_folder", return_value=None),
             patch.object(drive, "new_id", side_effect=["year", "section", "walk"]),
@@ -304,15 +304,21 @@ class AlbumLinkTests(UploadTestCase):
         ):
             result = self.client.post("/api/uploads/batch", json=self.batch).json()
         self.assertEqual(result["folder_url"], drive.FOLDER_URL + "walk")
-        with patch.object(drive, "request_json", return_value={"parents": [ROOT]}):
-            self.assertEqual(self.client.get(url).json()["folder_url"], result["folder_url"])
+
+        draft = {**self.album, "name": "Picnic"}
+        draft_url = self.share_link(draft)
+        with patch.object(drive, "request_json", return_value={"parents": [ROOT]}) as remote:
+            self.assertEqual(self.client.get(draft_url).json(), draft)
+            self.assertEqual(self.client.get(url).json(), {**self.album, "folder_url": result["folder_url"]})
+            (lookup,) = remote.await_args_list
+            self.assertEqual(lookup.args[1].partition("?")[0], "files/walk")
         with patch.object(drive, "request_json", return_value={"trashed": True}):
             self.assertEqual(self.client.get(url).json(), self.album)
         with patch.object(drive, "request_json", side_effect=HTTPException(502)):
             self.assertEqual(self.client.get(url).status_code, 502)
 
     def test_failed_folder_creation_keeps_the_shared_draft(self):
-        url = self.share_link()
+        url = self.share_link(self.album)
         with (
             patch.object(drive, "find_folder", side_effect=[None, "year", "section"]),
             patch.object(drive, "new_id", return_value="walk"),
@@ -324,14 +330,14 @@ class AlbumLinkTests(UploadTestCase):
             remote.assert_not_called()
 
     def test_unavailable_and_invalid_albums(self):
-        url = self.share_link()
+        url = self.share_link(self.album)
         with patch.object(group, "album_sections", ("Cubs",)):
             self.assertEqual(self.client.get(url).status_code, 410)
         self.assertEqual(self.client.get(self.url + "/" + "0" * 32).status_code, 404)
         self.assertEqual(self.client.post(self.url, json={**self.album, "year": 2100}).status_code, 422)
 
     def test_link_only_opens_in_the_original_archive(self):
-        url = self.share_link()
+        url = self.share_link(self.album)
         self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = "other-archive"
         self.assertEqual(self.client.get(url).status_code, 404)
 
@@ -341,7 +347,7 @@ class AlbumLinkTests(UploadTestCase):
             self.assertEqual(self.client.post(self.url, json=self.album).status_code, 403)
 
     def test_sharing_and_opening_links_require_sign_in(self):
-        url = self.share_link()
+        url = self.share_link(self.album)
         self.client.cookies.clear()
         self.assertEqual(self.client.get(url).status_code, 401)
         self.assertEqual(self.client.post(self.url, json=self.album).status_code, 401)
