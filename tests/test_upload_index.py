@@ -11,27 +11,17 @@ from src.hub.photos import upload_index as idx
 
 
 class UploadIndexTests(IndexTestCase):
-    async def test_expiry_removes_only_the_url_and_late_confirmation_clears_all_attempts(self):
+    async def test_confirmation_clears_only_attempts_for_that_photo(self):
         await idx.reserve_photo(self.request, ROOT, "hash", "file", "owner", size=10)
-        expired = await self.begin_upload("file")
-        current = await self.begin_upload("file")
+        first = await self.begin_upload("file")
+        await self.begin_upload("file")
         await idx.reserve_photo(self.request, ROOT, "other", "another-file", "owner", size=10)
         other = await self.begin_upload("another-file")
-        self.db.execute("UPDATE upload_attempts SET expires_at = 0 WHERE token = ?", (expired,))
-        await idx.prepare_batch(self.request, ROOT)
-        urls = dict(self.db.execute("SELECT token, upload_url FROM upload_attempts"))
-        self.assertIsNone(urls[expired])
-        self.assertEqual(urls[current], "https://example.test")
 
-        await idx.confirm_upload(self.request, ROOT, "hash", "file", expired, 10, "folder")
-        self.assertEqual(
-            self.db.execute("SELECT upload_token FROM photos WHERE file_id = 'file'").fetchone()[0], expired
-        )
+        await idx.confirm_upload(self.request, ROOT, "hash", "file", first, 10, "folder")
+
         remaining = self.db.execute("SELECT token FROM upload_attempts")
         self.assertEqual([row["token"] for row in remaining], [other])
-        with self.assertRaises(HTTPException) as error:
-            await self.begin_upload("file")
-        self.assertEqual(error.exception.status_code, 409)
 
     async def test_claim_retries_keep_id_and_verified_rows_cannot_be_claimed(self):
         async def claim(owner):
@@ -47,6 +37,9 @@ class UploadIndexTests(IndexTestCase):
             self.request, ROOT, "hash", "a-id", await self.begin_upload("a-id", owner="b"), 10, "folder"
         )
         self.assertIsNone(await claim("b"))
+        with self.assertRaises(HTTPException) as error:
+            await self.begin_upload("a-id", owner="b")
+        self.assertEqual(error.exception.status_code, 409)
 
     async def test_original_and_compressed_uploads_cannot_reserve_the_same_photo(self):
         self.assertTrue(await idx.reserve_photo(self.request, ROOT, "small", "file", "a", "original"))

@@ -10,7 +10,7 @@ from . import drive, upload_index
 
 PHOTO_FIELDS = "id,size,sha256Checksum,parents,trashed,appProperties"
 INPUT_EXTENSIONS = (".jpg", ".jpeg", ".png", ".heic", ".heif")
-RECOVERY_SECONDS = 7 * 24 * 60 * 60
+TICKET_SECONDS = 24 * 60 * 60
 
 
 def enabled(request):
@@ -68,7 +68,11 @@ def check_upload_access(request, config, subject, batch):
         return
     access = auth.verify_token(request.headers.get("x-upload-access", ""), config, "upload_access")
     if not access or access["sub"] != subject or access["batch"] != batch:
-        raise HTTPException(403, "Upload access expired. Resume the upload to check access again.")
+        raise HTTPException(
+            403,
+            "Upload access expired. Retry to check access again.",
+            headers={"X-Upload-Access": "expired"},
+        )
 
 
 async def find_or_reserve_photo(request, album, digest, size, owner, original=None):
@@ -93,7 +97,7 @@ async def verify_indexed_photo(request, album, row, digest, size):
     try:
         file = await drive.request_json(
             request,
-            f"files/{row['file_id']}?supportsAllDrives=true&fields={PHOTO_FIELDS},imageMediaMetadata/time",
+            f"files/{row['file_id']}?supportsAllDrives=true&fields={PHOTO_FIELDS}",
         )
     except HTTPException as exc:
         if pending and exc.status_code == 409:
@@ -125,7 +129,6 @@ async def verify_indexed_photo(request, album, row, digest, size):
         result.update(
             current_album=folder.get("name", "Photo archive"),
             current_url=drive.FOLDER_URL + parent,
-            taken_at=file.get("imageMediaMetadata", {}).get("time"),
         )
     if pending:
         token = file.get("appProperties", {}).get("uploadToken")
@@ -151,7 +154,6 @@ async def start_file(request, body):
         raise HTTPException(422, "Photo is outside this batch.")
     if not photo.name.endswith(".jpg"):
         raise HTTPException(422, "The converted photo must have a .jpg extension.")
-    mime = "image/jpeg"
     owner = f"{batch}:{body.index}"
     await upload_index.claim_position(
         request, root_id, owner, body.original_sha256 or body.sha256, album_data["exp"]
@@ -176,30 +178,24 @@ async def start_file(request, body):
             "parents": [album_data["folder"]],
             "appProperties": properties,
         },
-        mime,
         photo.size,
         config.app_origin,
     )
-    await upload_index.record_attempt(
-        request, token, root_id, file_id, album_data["folder"], location, RECOVERY_SECONDS, "", owner
-    )
+    await upload_index.record_attempt(request, token, root_id, file_id, album_data["folder"], "", owner)
     receipt = auth.sign_token(
         {
             "sub": album_data["sub"],
             "root": root_id,
             "folder": album_data["folder"],
             "id": file_id,
-            "token": token,
-            "batch": batch,
-            "mime": mime,
             "size": photo.size,
             "sha256": body.sha256,
         },
         config,
         "upload",
-        RECOVERY_SECONDS,
+        TICKET_SECONDS,
     )
-    return {"url": location, "receipt": receipt, "mime": mime, "name": name, "pending_caption": False}
+    return {"url": location, "receipt": receipt, "name": name, "pending_caption": False}
 
 
 async def complete(request, receipt):

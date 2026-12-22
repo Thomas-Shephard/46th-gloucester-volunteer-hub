@@ -64,18 +64,14 @@ CREATE TABLE upload_attempts (
     file_id TEXT NOT NULL,
     email TEXT NOT NULL,
     album_id TEXT NOT NULL,
-    expires_at INTEGER,
     sha256 TEXT NOT NULL,
     original_sha256 TEXT,
     stored_size INTEGER NOT NULL CHECK (stored_size > 0),
-    upload_url TEXT,
     pending_name TEXT,
-    CHECK ((upload_url IS NULL) = (expires_at IS NULL)),
     FOREIGN KEY (root_id, file_id) REFERENCES photos (root_id, file_id)
 ) STRICT;
 
 CREATE INDEX attempts_by_file ON upload_attempts (root_id, file_id);
-CREATE INDEX attempts_expiry ON upload_attempts (expires_at) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE caption_jobs (
     root_id TEXT NOT NULL,

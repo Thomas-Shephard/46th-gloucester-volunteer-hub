@@ -29,14 +29,16 @@ class DriveRequestTests(unittest.IsolatedAsyncioTestCase):
         url = "https://www.googleapis.com/upload/drive/v3/files?upload_id=example"
         self.remote.return_value = drive.http.HttpResponse(200, b"", url)
         self.assertEqual(
-            await drive.start_resumable_upload(None, {"id": "file"}, "image/jpeg", 10, LOCAL),
+            await drive.start_resumable_upload(None, {"id": "file"}, 10, LOCAL),
             url,
         )
-        self.assertEqual(self.remote.await_args_list[-1].kwargs["headers"]["X-Upload-Content-Length"], "10")
+        headers = self.remote.await_args_list[-1].kwargs["headers"]
+        self.assertEqual(headers["X-Upload-Content-Type"], "image/jpeg")
+        self.assertEqual(headers["X-Upload-Content-Length"], "10")
         for location in (None, "https://[", "https://example.org/upload/drive/v3/files"):
             with self.subTest(location=location), self.assertRaises(HTTPException) as error:
                 self.remote.return_value = drive.http.HttpResponse(200, b"", location)
-                await drive.start_resumable_upload(None, {}, "image/jpeg", 10, LOCAL)
+                await drive.start_resumable_upload(None, {}, 10, LOCAL)
             self.assertEqual(error.exception.status_code, 502)
 
 

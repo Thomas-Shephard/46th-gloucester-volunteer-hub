@@ -250,7 +250,7 @@ async def create_upload_batch(
         },
         config,
         "album",
-        uploads.RECOVERY_SECONDS,
+        uploads.TICKET_SECONDS,
     )
     return {"album": ticket, "access": uploads.upload_access(config, ticket, user.sub)}
 
@@ -270,14 +270,3 @@ async def start_upload(body: StartUpload, request: Request):
 @router.post("/uploads/complete")
 async def complete_upload(receipt: Ticket, request: Request):
     return await uploads.complete(request, receipt)
-
-
-@router.post("/uploads/recover")
-async def recover_upload(receipt: Ticket, request: Request):
-    config, data = uploads.read_ticket(request, receipt, "upload")
-    uploads.check_upload_access(request, config, data["sub"], data["batch"])
-    url = await upload_index.pending_upload_url(
-        request, data["token"], data["root"], data["id"], data["folder"]
-    )
-    drive.validate_upload_url(url)
-    return {"url": url, "mime": data["mime"], "sha256": data["sha256"]}

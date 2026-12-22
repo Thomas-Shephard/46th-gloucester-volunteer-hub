@@ -231,13 +231,13 @@ def validate_upload_url(location):
         raise HTTPException(502, "Drive returned an unexpected upload address.")
 
 
-async def start_resumable_upload(request, metadata, mime, size, origin):
+async def start_resumable_upload(request, metadata, size, origin):
     response = await _send(
         request,
         "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id",
         "POST",
         metadata,
-        {"X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(size), "Origin": origin},
+        {"X-Upload-Content-Type": "image/jpeg", "X-Upload-Content-Length": str(size), "Origin": origin},
     )
     validate_upload_url(response.location)
     return response.location
