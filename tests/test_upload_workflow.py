@@ -84,16 +84,18 @@ class UploadAccessTests(UploadTestCase):
                 denied = self.client.post("/api/uploads/start", headers=headers, json=other_batch)
                 self.assertEqual(denied.status_code, 403)
 
-                for i in range(2):
-                    self.assertEqual(
-                        self.client.post(
-                            "/api/uploads/start", headers=headers, json={**body, "index": i}
-                        ).status_code,
-                        200,
-                    )
-            member.assert_awaited_once()
-            self.assertEqual(self.client.post("/api/uploads/resume", json={"album": album}).status_code, 200)
-            self.assertEqual(member.await_count, 2)
+                first = self.client.post("/api/uploads/start", headers=headers, json=body)
+                self.assertEqual(first.status_code, 200)
+                member.assert_awaited_once()
+
+                resumed = self.client.post("/api/uploads/resume", json={"album": album})
+                self.assertEqual(resumed.status_code, 200)
+                self.assertEqual(member.await_count, 2)
+
+                headers = {"X-Upload-Access": resumed.json()["access"]}
+                second = self.client.post("/api/uploads/start", headers=headers, json={**body, "index": 1})
+                self.assertEqual(second.status_code, 200)
+                self.assertEqual(member.await_count, 2)
 
     def test_removed_volunteer_cannot_start_or_resume(self):
         sign_in(self.client, internal=False)
@@ -268,12 +270,10 @@ class UploadWorkflowTests(UploadTestCase):
         ):
             response = self.client.post("/api/uploads/start", json=body)
             self.assertEqual(response.status_code, 200, response.text)
-            session = response.json()
-            self.assertEqual(session["url"], UPLOAD_URL)
             meta = remote.await_args_list[0].args[1]
             self.assertNotIn("@", str(meta))
         file = {**meta, "size": "10", "sha256Checksum": body["sha256"]}
-        return body, {"receipt": session["receipt"]}, file
+        return body, {"receipt": response.json()["receipt"]}, file
 
     def test_retry_requires_a_known_upload_token(self):
         body, _, file = self.start_upload()
@@ -310,9 +310,11 @@ class UploadWorkflowTests(UploadTestCase):
             patch.object(drive, "verify_folder", return_value={"name": "Camp"}),
             patch.object(drive, "new_id", return_value="file"),
             patch.object(drive, "request_json", side_effect=HTTPException(409)),
-            patch.object(drive, "start_resumable_upload", return_value="https://example.test") as upload,
+            patch.object(drive, "start_resumable_upload", return_value=UPLOAD_URL) as upload,
         ):
-            self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 200)
+            first = self.client.post("/api/uploads/start", json=body)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first.json()["url"], UPLOAD_URL)
             body["sha256"] = "c" * 64
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 200)
             for call in upload.await_args_list:
