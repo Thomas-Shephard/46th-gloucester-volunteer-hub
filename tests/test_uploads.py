@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import ANY, call, patch
 
 from fastapi import HTTPException
-from helpers import CONFIG
+from helpers import CONFIG, sign_in
 from upload_helpers import ROOT, UploadTestCase
 
 from src.hub import auth
@@ -63,7 +63,6 @@ class UploadBatchTests(UploadTestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(group, "album_sections", ("Cubs", "Scouts", "Music")))
-        self.prepare = self.enterContext(patch("src.hub.photos.upload_index.prepare_batch"))
         self.create_folder = self.enterContext(
             patch.object(drive, "get_or_create_album", return_value="drive-folder")
         )
@@ -112,7 +111,6 @@ class UploadBatchTests(UploadTestCase):
         ]:
             with self.subTest(destination=destination):
                 self.assertEqual(self.post_batch(event_year=2026, **destination).status_code, 422)
-        self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
 
     def test_existing_album_tickets_reuse_the_verified_folder_and_filename_prefix(self):
@@ -187,7 +185,6 @@ class UploadBatchTests(UploadTestCase):
         walk = Event(id="walk", title="Walk", sections=[], startsAt="2026-01-02T10:00:00Z", endsAt=None)
         with patch("src.hub.scoutworks.events_for", return_value=[walk]):
             self.assertEqual(self.post_batch(event_id="missing", event_year=2026).status_code, 404)
-        self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
 
     def test_event_batch_uses_stable_id_and_dated_filename(self):
@@ -266,7 +263,6 @@ class UploadBatchTests(UploadTestCase):
             with self.subTest(changes=changes):
                 response = self.post_batch(album={**self.album, **changes})
                 self.assertEqual(response.status_code, 422)
-        self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
 
 
@@ -276,6 +272,12 @@ class AlbumLinkTests(UploadTestCase):
     def setUp(self):
         super().setUp()
         self.album = {"name": "Walk", "sections": ["Cubs", "Scouts"], "year": 2024, "date": None}
+        self.batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
+
+    def share_link(self):
+        response = self.client.post(self.url, json=self.album)
+        self.assertEqual(response.status_code, 200, response.text)
+        return f"{self.url}/{response.json()['id']}"
 
     def test_links_reuse_normalised_album_details(self):
         links = set()
@@ -293,17 +295,15 @@ class AlbumLinkTests(UploadTestCase):
         self.assertEqual(len(links), 2)
 
     def test_shared_link_opens_the_folder_after_the_first_batch(self):
-        link = self.client.post(self.url, json=self.album).json()["id"]
-        batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
+        url = self.share_link()
         with (
             patch.object(drive, "find_folder", return_value=None),
             patch.object(drive, "new_id", side_effect=["year", "section", "walk"]),
             patch.object(drive, "create_folder"),
             patch.object(drive, "verify_folder"),
         ):
-            result = self.client.post("/api/uploads/batch", json=batch).json()
+            result = self.client.post("/api/uploads/batch", json=self.batch).json()
         self.assertEqual(result["folder_url"], drive.FOLDER_URL + "walk")
-        url = f"{self.url}/{link}"
         with patch.object(drive, "request_json", return_value={"parents": [ROOT]}):
             self.assertEqual(self.client.get(url).json()["folder_url"], result["folder_url"])
         with patch.object(drive, "request_json", return_value={"trashed": True}):
@@ -312,29 +312,38 @@ class AlbumLinkTests(UploadTestCase):
             self.assertEqual(self.client.get(url).status_code, 502)
 
     def test_failed_folder_creation_keeps_the_shared_draft(self):
-        link = self.client.post(self.url, json=self.album).json()["id"]
-        batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
+        url = self.share_link()
         with (
             patch.object(drive, "find_folder", side_effect=[None, "year", "section"]),
             patch.object(drive, "new_id", return_value="walk"),
             patch.object(drive, "create_folder", side_effect=HTTPException(502)),
             patch.object(drive, "request_json") as remote,
         ):
-            self.assertEqual(self.client.post("/api/uploads/batch", json=batch).status_code, 502)
-            self.assertEqual(self.client.get(f"{self.url}/{link}").json(), self.album)
+            self.assertEqual(self.client.post("/api/uploads/batch", json=self.batch).status_code, 502)
+            self.assertEqual(self.client.get(url).json(), self.album)
             remote.assert_not_called()
 
     def test_unavailable_and_invalid_albums(self):
-        link = self.client.post(self.url, json=self.album).json()["id"]
+        url = self.share_link()
         with patch.object(group, "album_sections", ("Cubs",)):
-            self.assertEqual(self.client.get(f"{self.url}/{link}").status_code, 410)
+            self.assertEqual(self.client.get(url).status_code, 410)
         self.assertEqual(self.client.get(self.url + "/" + "0" * 32).status_code, 404)
         self.assertEqual(self.client.post(self.url, json={**self.album, "year": 2100}).status_code, 422)
 
+    def test_link_only_opens_in_the_original_archive(self):
+        url = self.share_link()
+        self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = "other-archive"
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_removed_volunteer_cannot_create_a_link(self):
+        sign_in(self.client, internal=False)
+        with patch("src.hub.google.volunteer_member", return_value=False):
+            self.assertEqual(self.client.post(self.url, json=self.album).status_code, 403)
+
     def test_sharing_and_opening_links_require_sign_in(self):
-        link = self.client.post(self.url, json=self.album).json()["id"]
+        url = self.share_link()
         self.client.cookies.clear()
-        self.assertEqual(self.client.get(f"{self.url}/{link}").status_code, 401)
+        self.assertEqual(self.client.get(url).status_code, 401)
         self.assertEqual(self.client.post(self.url, json=self.album).status_code, 401)
 
 
@@ -407,46 +416,27 @@ class EventMatchingTests(UploadTestCase):
             endsAt=None,
             sections=[Section(name="Cubs")],
         )
-        folders = [
-            {
-                "id": "linked",
-                "name": "2024-07-01 Camp",
-                "parents": ["section"],
-                "appProperties": {"album": "live:camp"},
-            },
-            {
-                "id": "folder",
-                "name": "2024-07-01 Hike",
-                "parents": ["section"],
-                "appProperties": {"album": "manual:abc"},
-            },
-            {
-                "id": "old",
-                "name": "Group picnic",
-                "parents": ["section"],
-                "appProperties": {"album": "manual:picnic"},
-            },
-        ]
-        pages = [
-            {"files": [{"id": "year"}]},
-            {"files": [{"id": "section", "name": "Cubs and Scouts"}]},
-            {"files": folders},
-        ]
-        for url, field in [
-            ("/api/events?year=2024", "events"),
-            ("/api/album-matches?day=2024-07-01", "matches"),
+        folders = {
+            "live:camp": drive.EventFolder("linked", "Scouts", date(2024, 7, 1), "Old title"),
+            "manual:hike": drive.EventFolder("folder", "Cubs and Scouts", date(2024, 7, 2), "Hike"),
+            "manual:picnic": drive.EventFolder("old", "Cubs", None, "Group picnic"),
+        }
+        camp = ("camp", "Camp", ["Cubs"], drive.FOLDER_URL + "linked")
+        hike = (None, "Hike", ["Cubs", "Scouts"], drive.FOLDER_URL + "folder")
+        for url, field, expected in [
+            ("/api/events?year=2024", "events", [hike, camp]),
+            ("/api/album-matches?day=2024-07-01", "matches", [camp, hike]),
         ]:
             with (
                 self.subTest(url=url),
                 patch("src.hub.scoutworks.events_for", return_value=[event]),
-                patch.object(drive, "request_json", side_effect=pages),
+                patch.object(drive, "event_folders", return_value=folders),
             ):
                 choices = self.client.get(url).json()[field]
                 self.assertEqual(
-                    {item["title"]: item["folder_url"] for item in choices},
-                    {"Camp": drive.FOLDER_URL + "linked", "Hike": drive.FOLDER_URL + "folder"},
-                )
-                self.assertEqual(
-                    [(item.get("id"), item["title"], item["sections"]) for item in choices],
-                    [("camp", "Camp", ["Cubs"]), (None, "Hike", ["Cubs", "Scouts"])],
+                    [
+                        (item.get("id"), item["title"], item["sections"], item["folder_url"])
+                        for item in choices
+                    ],
+                    expected,
                 )
