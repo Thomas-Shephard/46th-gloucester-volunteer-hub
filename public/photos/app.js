@@ -376,9 +376,7 @@ async function uploadPhoto(entry, requestUpload, preparePhoto) {
   });
   if (session.duplicate) return session;
   if (!session.receipt) throw new Error("Drive upload receipt missing. Please retry.");
-  entry.row.title = session.name || entry.file.name;
   entry.receipt = session.receipt;
-  entry.progress = 0;
   await sendPhoto(session.url, copy, (fraction) => {
     entry.progress = fraction;
     updateProgress();
