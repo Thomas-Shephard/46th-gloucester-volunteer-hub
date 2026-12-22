@@ -1,7 +1,13 @@
 {
   "name": "scout-volunteer-hub",
   "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild tools/exif-reader.js --bundle --format=esm --minify --outfile=public/assets/exif-reader.js"
+  },
   "devDependencies": {
+    "esbuild": "0.28.2",
+    "exifreader": "4.58.0",
     "wrangler": "4.173.1"
   }
 }

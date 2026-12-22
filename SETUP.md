@@ -11,6 +11,7 @@ Install Python 3.13, uv and Node.js 24.
 ```sh
 uv sync --locked
 npm ci
+npm run build
 npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```
@@ -23,6 +24,7 @@ uv run --locked ruff format --check
 uv run --locked ty check
 uv run --locked playwright install --only-shell chromium
 uv run --locked python -m unittest discover -s tests
+node --test tests/*.test.cjs
 uv run --locked pywrangler sync
 node --test tests/*.integration.cjs
 ```

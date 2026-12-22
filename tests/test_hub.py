@@ -1,41 +1,21 @@
-import unittest
-from pathlib import Path
-from urllib.parse import urlsplit
-
-from playwright.sync_api import expect, sync_playwright
+from browser import BrowserTestCase
+from playwright.sync_api import expect
 
 from src.hub.group import volunteer_links
 
-PUBLIC = Path(__file__).parents[1] / "public"
 LINKS = volunteer_links(
     archive_url="/archive", incident_form_url="https://example.org/report", activity_form_url="/activity"
 )
 
 
-class HubTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        playwright = cls.enterClassContext(sync_playwright())
-        cls.browser = playwright.chromium.launch()
-        cls.addClassCleanup(cls.browser.close)
-
+class HubTests(BrowserTestCase):
     def setUp(self):
-        self.page = self.browser.new_page(base_url="https://hub.test")
-        self.addCleanup(self.page.close)
-        self.page.route("**/*", self.serve_asset)
+        super().setUp()
         self.config: dict[str, object] = {"name": "Example", "user": {"given_name": "Alex"}}
         self.page.route("/api/config", lambda route: route.fulfill(json=self.config))
         self.page.route("/api/links", lambda route: route.fulfill(json=LINKS))
         self.login = self.page.get_by_role("link", name="Sign in with Google")
         self.search = self.page.get_by_role("searchbox")
-
-    def serve_asset(self, route):
-        url = urlsplit(route.request.url)
-        asset = (PUBLIC / (url.path.lstrip("/") or "index.html")).resolve()
-        if url.netloc != "hub.test" or not asset.is_relative_to(PUBLIC) or not asset.is_file():
-            route.abort()
-            return
-        route.fulfill(path=asset)
 
     def test_signed_out_visitors_only_see_sign_in(self):
         self.config["user"] = None
