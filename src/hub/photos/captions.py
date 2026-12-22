@@ -1,22 +1,19 @@
 import base64
 import re
+from time import time
 
 from fastapi import HTTPException
 
 from .. import google, http
 from ..config import binding
 from . import drive, upload_index
-from .caption_language import ACTIVITY_PROMPT, PROMPT, filename_label
+from .caption_language import PROMPT, filename_label
 
 MODEL = "@cf/google/gemma-4-26b-a4b-it"
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 3
 
 
 class DailyLimit(Exception):
-    pass
-
-
-class RetryCaption(Exception):
     pass
 
 
@@ -40,7 +37,7 @@ async def run_one(request):
             WHERE root_id = ?1 AND due_at <= unixepoch()
             ORDER BY due_at LIMIT 1
         ) END
-        RETURNING file_id, sha256, name, due_at, failures, activity_only,
+        RETURNING file_id, sha256, name, due_at, failures,
             (SELECT upload_album_id FROM photos
              WHERE root_id = ?1 AND file_id = caption_jobs.file_id) AS album
         """,
@@ -54,40 +51,22 @@ async def run_one(request):
     try:
         if attempt <= MAX_ATTEMPTS:
             await rename(request, job)
-    except RetryCaption:
-        await upload_index.query(
-            request,
-            """UPDATE caption_jobs SET activity_only = 1, failures = 0, due_at = unixepoch()
-               WHERE root_id = ? AND file_id = ? AND due_at = ? RETURNING file_id""",
-            *claim,
-        )
-        return
+    except drive.OutsideArchive:
+        pass
     except DailyLimit:
-        await upload_index.query(
-            request,
+        db = request.scope["env"].UPLOADS
+        pause = db.prepare(
             """UPDATE indexed_roots SET captions_paused_until = unixepoch('now', 'start of day', '+1 day')
-               WHERE root_id = ? RETURNING root_id""",
-            root,
+               WHERE root_id = ?"""
         )
-        await upload_index.query(
-            request,
+        refund = db.prepare(
             """UPDATE caption_jobs SET failures = failures - 1
-               WHERE root_id = ? AND file_id = ? AND due_at = ? RETURNING file_id""",
-            *claim,
+               WHERE root_id = ? AND file_id = ? AND due_at = ?"""
         )
+        await db.batch([pause.bind(root), refund.bind(*claim)])
         return
     except (HTTPException, OSError):
-        if attempt == 1:
-            return  # The claim already delays the first retry by ten minutes.
         if attempt < MAX_ATTEMPTS:
-            delay = 600 * 2 ** (attempt - 1)
-            await upload_index.query(
-                request,
-                """UPDATE caption_jobs SET due_at = unixepoch() + ?
-                   WHERE root_id = ? AND file_id = ? AND due_at = ? RETURNING file_id""",
-                delay,
-                *claim,
-            )
             return
         print("Photo caption skipped after repeated failures.")
     await upload_index.query(
@@ -104,17 +83,16 @@ async def rename(request, job):
         return
     await drive.verify_folder(request, job["album"])
     image = await thumbnail(request, file.get("thumbnailLink"))
-    prompt = ACTIVITY_PROMPT if job["activity_only"] else PROMPT
-    label = await describe(request, image, prompt)
+    label = await describe(request, image)
     if not label:
-        if not job["activity_only"]:
-            raise RetryCaption
         return
 
     await drive.verify_folder(request, job["album"])
     current = await drive.request_json(request, path)
     if not unchanged(current, job):
         return
+    if time() >= job["due_at"]:
+        raise OSError("Caption claim expired.")
     name = f"{job['name'].removesuffix('.jpg')}_{label}.jpg"
     saved = await drive.request_json(
         request, f"files/{job['file_id']}?supportsAllDrives=true&fields=id,name", "PATCH", {"name": name}
@@ -147,12 +125,12 @@ async def thumbnail(request, url):
     return response.body
 
 
-async def describe(request, image, prompt):
+async def describe(request, image):
     from pyodide.ffi import JsException
 
     uri = "data:image/jpeg;base64," + base64.b64encode(image).decode()
     content = [
-        {"type": "text", "text": prompt},
+        {"type": "text", "text": PROMPT},
         {"type": "image_url", "image_url": {"url": uri}},
     ]
     inputs = {

@@ -86,35 +86,26 @@ class CaptionTests(IndexTestCase):
         )
         self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
 
-    async def test_rejected_caption_gets_a_different_prompt_on_the_next_run(self):
-        self.env.AI.run.side_effect = [
-            ai_response(200, {"choices": [{"message": {"content": "Four people hiking"}}]}),
-            self.env.AI.run.return_value,
-        ]
+    async def test_rejected_label_keeps_the_original_filename(self):
+        self.env.AI.run.return_value = ai_response(
+            200, {"choices": [{"message": {"content": "Four people hiking"}}]}
+        )
         await captions.run_one(self.request)
-        self.env.AI.run.assert_awaited_once()
+        self.assertIsNone(self.job())
         self.drive.assert_awaited_once()
 
-        renamed = {"id": "file", "name": "Camp_001_playing-football.jpg"}
-        self.drive.side_effect = [self.file, self.file, renamed]
+    async def test_album_moved_outside_archive_skips_captioning(self):
+        self.db.execute("UPDATE photos SET upload_album_id = 'album'")
+        self.file["parents"] = ["album"]
+        self.drive.side_effect = [self.file, {"parents": ["other-drive"]}, {"parents": []}]
         await captions.run_one(self.request)
-        first, second = [
-            call.args[1]["messages"][0]["content"][0]["text"] for call in self.env.AI.run.await_args_list
-        ]
-        self.assertNotEqual(first, second)
-        self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
         self.assertIsNone(self.job())
+        self.http.assert_not_awaited()
 
-    async def test_two_rejected_captions_leave_the_original_filename(self):
-        rejected = ai_response(200, {"choices": [{"message": {"content": "Four people hiking"}}]})
-        self.env.AI.run.side_effect = [rejected, OSError(), rejected]
-        await captions.run_one(self.request)
-        await captions.run_one(self.request)
-        self.assertTrue(self.job()["delayed"])
-        self.db.execute("UPDATE caption_jobs SET due_at = 0")
-        await captions.run_one(self.request)
-        self.assertEqual(self.env.AI.run.await_count, 3)
-        self.assertIsNone(self.job())
+    async def test_expired_claim_leaves_the_photo_for_a_later_run(self):
+        with patch.object(captions, "time", return_value=float("inf")):
+            await captions.run_one(self.request)
+        self.assertIsNotNone(self.job())
         self.assertFalse(any("PATCH" in call.args for call in self.drive.await_args_list))
 
     async def test_manual_changes_before_or_during_captioning_win(self):
@@ -180,7 +171,20 @@ class CaptionTests(IndexTestCase):
         await captions.run_one(self.request)
         self.http.assert_not_awaited()
 
+    def enable_batches(self):
+        def prepare(sql):
+            return SimpleNamespace(bind=lambda *args: (sql, args))
+
+        async def batch(statements):
+            with self.db:
+                self.db.execute("BEGIN")
+                for sql, args in statements:
+                    self.db.execute(sql, args)
+
+        self.env.UPLOADS = SimpleNamespace(execute=self.db.execute, prepare=prepare, batch=batch)
+
     async def test_temporary_capacity_delays_only_the_job_but_daily_quota_pauses_the_archive(self):
+        self.enable_batches()
         self.env.AI.run.side_effect = [
             ai_response(429, {"errors": [{"code": 3040}]}),
             ai_response(429, {"internalCode": 3036}),
@@ -195,15 +199,28 @@ class CaptionTests(IndexTestCase):
         self.assertEqual(self.env.AI.run.await_count, 2)
         self.assertEqual(self.job()["failures"], 1)
 
-    async def test_quota_error_list_preserves_the_attempt_for_tomorrow(self):
-        self.env.AI.run.return_value = ai_response(429, {"errors": [{"code": "3036"}]})
+    async def test_daily_quota_preserves_the_last_attempt_for_tomorrow(self):
+        self.enable_batches()
+        self.db.execute("UPDATE caption_jobs SET failures = 2")
+        self.env.AI.run.side_effect = [
+            ai_response(429, {"errors": [{"code": "3036"}]}),
+            self.env.AI.run.return_value,
+        ]
         await captions.run_one(self.request)
-        self.assertEqual(self.job()["failures"], 0)
+        self.assertEqual(self.job()["failures"], 2)
         self.assertTrue(
             self.db.execute(
                 "SELECT captions_paused_until = unixepoch('now', 'start of day', '+1 day') FROM indexed_roots"
             ).fetchone()[0]
         )
+
+        self.db.execute("UPDATE indexed_roots SET captions_paused_until = 0")
+        self.db.execute("UPDATE caption_jobs SET due_at = 0")
+        renamed = {"id": "file", "name": "Camp_001_playing-football.jpg"}
+        self.drive.side_effect = [self.file, self.file, renamed]
+        await captions.run_one(self.request)
+        self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
+        self.assertIsNone(self.job())
 
     async def test_interrupted_runs_cannot_retry_forever(self):
         with patch.object(captions, "rename", side_effect=asyncio.CancelledError):

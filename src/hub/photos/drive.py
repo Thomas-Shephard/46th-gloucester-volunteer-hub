@@ -215,6 +215,10 @@ async def new_id(request):
     return ids["ids"][0]
 
 
+class OutsideArchive(HTTPException):
+    pass
+
+
 async def verify_folder(request, current, *, fields=""):
     # Only return the first folder's metadata after verifying its ancestry.
     root_id = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
@@ -228,10 +232,12 @@ async def verify_folder(request, current, *, fields=""):
         )
         if depth == 0:
             folder = meta
-        if meta.get("trashed") or not meta.get("parents"):
+        if meta.get("trashed") or meta.get("parents") == []:
+            raise OutsideArchive(409, "This album is no longer in the photo archive.")
+        if not meta.get("parents"):
             break
         current = meta["parents"][0]
-    raise HTTPException(409, "This album is no longer in the photo archive.")
+    raise HTTPException(409, "Could not verify the album's location in the photo archive.")
 
 
 def validate_upload_url(location):
