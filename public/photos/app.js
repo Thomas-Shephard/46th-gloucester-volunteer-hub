@@ -73,7 +73,8 @@ function updateControls() {
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
   $("upload").textContent = albumTicket ? "Retry failed photos" : "Upload " + count;
   $("sign-out").disabled = uploading || signingOut;
-  $("album-link").hidden = uploading || !files.some((entry) => entry.outcome);
+  $("album-link").hidden = !picker.selected?.folder_url;
+  if (picker.selected?.folder_url) $("album-link").href = picker.selected.folder_url;
 
   updateProgress();
 }
@@ -278,6 +279,7 @@ async function prepareBatch() {
     album: selected.album,
     photos: files.map((e) => ({ name: e.file.name, size: e.file.size })),
   });
+  selected.folder_url = result.folder_url;
   albumTicket = result.album;
   updateControls();
   return result.access;
@@ -314,7 +316,6 @@ async function uploadBatch() {
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
       if (result.duplicate) entry.detail.replaceChildren(duplicateStatus(result));
-      $("album-link").href = result.folder_url;
     } catch (error) {
       entry.detail.textContent = error.message;
     }

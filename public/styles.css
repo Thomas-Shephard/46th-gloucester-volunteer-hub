@@ -486,7 +486,9 @@ input[type="checkbox"] {
 }
 .destination-actions {
   display: flex;
-  gap: 16px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 #share-upload {
   min-width: 44px;
@@ -735,15 +737,8 @@ small {
 }
 
 /* Upload status */
-.actions:has(> :not([hidden])) {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex-wrap: wrap;
+#upload {
   margin-top: 16px;
-}
-.actions a {
-  font-size: 0.875rem;
 }
 #feedback[role="status"]:not(:empty) {
   margin-top: 4px;
@@ -772,7 +767,7 @@ small {
   :where(#workspace) section {
     padding: 16px;
   }
-  .actions .primary {
+  #upload {
     width: 100%;
   }
 }

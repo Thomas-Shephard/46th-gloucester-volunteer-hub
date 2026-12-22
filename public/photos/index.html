@@ -85,6 +85,7 @@
           <div class="destination-actions">
             <button type="button" class="text-button" id="change-destination" aria-controls="destination-chooser" aria-describedby="destination-title destination-details">Change</button>
             <button id="share-upload" class="text-button" type="button" hidden>Share</button>
+            <a id="album-link" class="text-button" target="_blank" rel="noopener noreferrer" hidden>Open album in Drive</a>
           </div>
         </div>
         <div id="link-status" role="status"></div>
@@ -108,10 +109,7 @@
         </div>
         <div id="feedback" role="status"></div>
         <div id="file-list" class="file-list"></div>
-        <div class="actions">
-          <button id="upload" class="primary" type="button" hidden>Upload photos</button>
-          <a id="album-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open album in Drive</a>
-        </div>
+        <button id="upload" class="primary" type="button" hidden>Upload photos</button>
         <dialog id="photo-viewer" aria-label="Photo preview">
           <form method="dialog"><button class="secondary" autofocus>Close</button></form>
           <img id="full-photo" alt="">

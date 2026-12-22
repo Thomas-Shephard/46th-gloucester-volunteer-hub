@@ -126,6 +126,13 @@ def event_destination(event: scoutworks.Event) -> tuple[list[str], str]:
     return path, filename_prefix(day, title)
 
 
+def manual_destination(album: NewAlbum):
+    label = f"{album.date} {album.name}" if album.date else album.name
+    path = ["Photos", str(album.year), section_folder(album.sections), label]
+    key = "manual:" + hashlib.sha256("\0".join(path).encode()).hexdigest()
+    return path, key
+
+
 async def resolve_destination(
     request: Request, batch: UploadBatch, event_year: int | None, root: str
 ) -> tuple[str, str]:
@@ -138,9 +145,7 @@ async def resolve_destination(
 
     if batch.album:
         album = batch.album
-        label = f"{album.date} {album.name}" if album.date else album.name
-        path = ["Photos", str(album.year), section_folder(album.sections), label]
-        key = "manual:" + hashlib.sha256("\0".join(path).encode()).hexdigest()
+        path, key = manual_destination(album)
         prefix = filename_prefix(album.date or album.year, album.name)
     else:
         if event_year is None:
@@ -187,20 +192,42 @@ async def shared_album(link_id: str, request: Request):
     if not row:
         raise HTTPException(404, "This album link is unavailable. Ask for a new link.")
     try:
-        return NewAlbum.model_validate_json(row["album_json"])
+        album = NewAlbum.model_validate_json(row["album_json"])
     except ValidationError:
         raise HTTPException(410, "This album link is no longer valid. Ask for a new link.") from None
 
+    _, key = manual_destination(album)
+    folder = await upload_index.query(
+        request,
+        """
+        SELECT folder_id FROM folders JOIN counters USING (root_id, folder_id)
+        WHERE root_id = ? AND slot = ?
+        """,
+        binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID"),
+        "album:" + key,
+    )
+    if folder:
+        return {**album.model_dump(), "folder_url": drive.FOLDER_URL + folder["folder_id"]}
+    return album
+
 
 async def saved_events(
-    request: Request, year: int, *, exclude=(), day: CalendarDate | None = None, year_only=False
+    request: Request,
+    year: int,
+    *,
+    published: dict | None = None,
+    day: CalendarDate | None = None,
+    year_only=False,
 ):
     config, user = uploads.require(request)
     root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
-    folders = await drive.event_folders(request, root, year, exclude=exclude)
+    folders = await drive.event_folders(request, root, year)
     today = datetime.now(LONDON).date()
     matches = []
-    for folder in folders.values():
+    for key, folder in folders.items():
+        if published is not None and key in published:
+            published[key]["folder_url"] = drive.FOLDER_URL + folder.id
+            continue
         date = folder.day
         if date is None:
             if not year_only:
@@ -217,6 +244,7 @@ async def saved_events(
         matches.append(
             {
                 "existing": ticket,
+                "folder_url": drive.FOLDER_URL + folder.id,
                 "title": folder.title,
                 "sections": re.split(", | and ", folder.section),
                 "year": year,
@@ -231,9 +259,9 @@ async def events(request: Request, year: scoutworks.EventYear):
     published = await scoutworks.events_for(year, request)
     if not uploads.enabled(request):
         return {"events": published}
-    choices = [event.model_dump() for event in published]
-    keys = {f"live:{event.id}" for event in published}
-    choices.extend(await saved_events(request, year, exclude=keys))
+    by_key = {f"live:{event.id}": event.model_dump() for event in published}
+    choices = await saved_events(request, year, published=by_key)
+    choices.extend(by_key.values())
     choices.sort(key=lambda item: item["startsAt"], reverse=True)
     return {"events": choices}
 
@@ -255,22 +283,21 @@ async def album_matches(
     published = {}
     for event_year in years:
         for event in await scoutworks.events_for(event_year, request):
-            published[f"live:{event.id}"] = event
+            published[f"live:{event.id}"] = event.model_dump()
 
     matches: list[dict] = []
-    for event in published.values():
-        if event.startsAt > now:
-            continue
-        start = event.startsAt.astimezone(LONDON).date()
-        nearby = abs((start - day).days) <= 1
-        ongoing = event.endsAt and start <= day <= event.endsAt.astimezone(LONDON).date()
-        if not nearby and not ongoing:
-            continue
-        match = event.model_dump()
-        match["year"] = start.year
-        matches.append(match)
     for event_year in years:
-        matches.extend(await saved_events(request, event_year, exclude=published, day=day))
+        matches.extend(await saved_events(request, event_year, published=published, day=day))
+    for match in published.values():
+        if match["startsAt"] > now:
+            continue
+        start = match["startsAt"].astimezone(LONDON).date()
+        end = match["endsAt"]
+        nearby = abs((start - day).days) <= 1
+        ongoing = end and start <= day <= end.astimezone(LONDON).date()
+        if nearby or ongoing:
+            match["year"] = start.year
+            matches.append(match)
     matches.sort(key=lambda item: abs((item["startsAt"].astimezone(LONDON).date() - day).days))
     return {"matches": matches}
 
@@ -298,7 +325,11 @@ async def create_upload_batch(
         "album",
         uploads.TICKET_SECONDS,
     )
-    return {"album": ticket, "access": uploads.upload_access(config, ticket, user.sub)}
+    return {
+        "album": ticket,
+        "access": uploads.upload_access(config, ticket, user.sub),
+        "folder_url": drive.FOLDER_URL + folder,
+    }
 
 
 @router.post("/uploads/resume")

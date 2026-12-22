@@ -69,14 +69,14 @@ export function createPicker(config, onChange) {
 
   async function restoreAlbum(albumId) {
     if (!/^[a-f0-9]{32}$/.test(albumId)) throw new Error("This album link isn't valid. Ask for a new link.");
-    const album = await api("/api/album-links/" + albumId);
+    const { folder_url, ...album } = await api("/api/album-links/" + albumId);
     $("choose-new").checked = true;
     albumName.value = album.name;
     for (const input of sectionsField.elements) input.checked = album.sections.includes(input.value);
     albumYear.value = album.year;
     albumDate.value = album.date || "";
     yearOnly.checked = !album.date;
-    showSummary({ album, title: album.name });
+    showSummary({ album, title: album.name, folder_url });
   }
 
   function showMode() {
@@ -183,7 +183,7 @@ export function createPicker(config, onChange) {
     renderEvents(data.events, year);
     if (linkedId) {
       const event = data.events.find((event) => event.id === linkedId);
-      if (event) showSummary({ ...event, year });
+      if (event) showSummary(event);
       else $("notice").textContent = "This event isn't available. Choose another event.";
     }
   }
@@ -208,11 +208,12 @@ export function createPicker(config, onChange) {
 
   function renderEvents(events, year) {
     for (const event of events) {
+      event.year = year;
       const start = new Date(event.startsAt);
       const button = eventRow(event, start);
       button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
-      button.onclick = () => chooseDestination({ ...event, year }, eventRequest);
+      button.onclick = () => chooseDestination(event, eventRequest);
       list.append(button);
     }
     filterEvents();
