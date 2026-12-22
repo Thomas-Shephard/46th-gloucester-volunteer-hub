@@ -102,7 +102,7 @@ class AuthTests(unittest.TestCase):
     def test_google_errors_skip_token_exchange(self):
         for error, target in [("access_denied", "/"), ("server_error", "/?signin=failed")]:
             with self.subTest(error=error), patch.object(google, "request_json") as exchange:
-                query = self.start_login()
+                query = self.start_login(return_to="/photos/")
                 response = self.callback(query["state"][0], error=error)
                 exchange.assert_not_awaited()
                 self.assertEqual(response.status_code, 303)
@@ -195,7 +195,7 @@ class AuthTests(unittest.TestCase):
 
     def test_external_non_member_is_denied(self):
         with patch.object(google, "volunteer_member", return_value=False):
-            response = self.complete_login(self.start_login(), hd="other.org")
+            response = self.complete_login(self.start_login(return_to="/photos/"), hd="other.org")
         self.assertEqual(response.headers["location"], "/?signin=denied")
         self.assertIsNone(self.client.get("/api/config").json()["user"])
 
@@ -340,11 +340,11 @@ class AuthTests(unittest.TestCase):
                 self.assertIsNone(config.json()["user"])
                 self.assertNotIn("set-cookie", config.headers)
 
-                query = self.start_login(renew=True)
+                query = self.start_login(renew=True, return_to="/photos/")
                 self.assertEqual(query["prompt"], ["none"])
                 self.assertEqual(query["login_hint"], ["user-1"])
                 response = self.complete_login(query, sub=subject)
-                self.assertEqual(response.headers["location"], "/")
+                self.assertEqual(response.headers["location"], "/photos/" if expected == 200 else "/")
                 self.assertEqual(self.client.get(PROTECTED_URL).status_code, expected)
                 self.assertFalse(self.client.get("/api/config").json()["requires_reauthentication"])
 
@@ -394,3 +394,22 @@ class AuthTests(unittest.TestCase):
                 response = hub_client(SimpleNamespace(**env)).get("/api/config")
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.json(), {"detail": "Sign-in configuration is incomplete."})
+
+    def test_login_preserves_the_local_path_and_query(self):
+        target = "/photos/?event=a%26b&year=2024"
+        query = self.start_login(return_to=target)
+        self.assertNotIn("return_to", query)
+        self.assertEqual(self.complete_login(query).headers["location"], target)
+
+    def test_login_falls_back_to_home_for_unapproved_destinations(self):
+        for target in (
+            "https://example.org/photos/",
+            "//example.org/photos/",
+            "/\\example.org/photos/",
+            "/api/auth/login",
+            "/photos/../api/auth/login",
+            "/photos/?album=" + "a" * 4096,
+        ):
+            with self.subTest(target=target):
+                query = self.start_login(return_to=target)
+                self.assertEqual(self.complete_login(query).headers["location"], "/")

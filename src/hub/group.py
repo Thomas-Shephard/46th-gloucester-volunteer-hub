@@ -26,6 +26,10 @@ group = Group(
 )
 
 
+PHOTO_UPLOAD_PATH = "/photos/"
+LOGIN_PATHS = {PHOTO_UPLOAD_PATH}
+
+
 def volunteer_links(
     *,
     archive_url: str | None,

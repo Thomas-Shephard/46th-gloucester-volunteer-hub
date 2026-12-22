@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import google
 from .config import AuthSettings, settings
-from .group import group
+from .group import LOGIN_PATHS, group
 
 router = APIRouter(prefix="/api/auth")
 
@@ -131,7 +131,7 @@ def check_origin(request: Request, config: AuthSettings) -> None:
 
 
 @router.get("/login")
-async def login(request: Request, renew: bool = False) -> RedirectResponse:
+async def login(request: Request, renew: bool = False, return_to: str = "/") -> RedirectResponse:
     config = settings(request)
     previous = read_signed_cookie(request, config, "session") if renew else None
     if renew and not previous:
@@ -153,6 +153,9 @@ async def login(request: Request, renew: bool = False) -> RedirectResponse:
         "code_challenge": base64url_encode(challenge).decode("ascii"),
         "code_challenge_method": "S256",
     }
+    path = return_to.partition("?")[0]
+    if path in LOGIN_PATHS and len(return_to) <= 1024 and return_to.isascii() and return_to.isprintable():
+        flow["target"] = return_to
     if previous:
         flow["sub"] = previous["sub"]
         params.update(prompt="none", login_hint=previous["sub"])
@@ -222,7 +225,7 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
         "internal": internal,
         "checked": int(time.time()),
     }
-    response = finish_login(config, "/")
+    response = finish_login(config, flow.get("target", "/"))
     set_signed_cookie(response, config, "session", session)
     return response
 
