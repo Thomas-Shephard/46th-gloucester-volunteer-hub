@@ -138,11 +138,14 @@ class UploadBatchTests(UploadTestCase):
                 claims = self.batch_claims(self.post_batch(existing=choice["existing"]))
                 self.assertEqual(claims["prefix"], prefix)
                 self.assertEqual(claims["folder"], folder)
+                self.assertEqual(choice["folder_url"], drive.FOLDER_URL + folder)
                 verify.assert_awaited_once_with(ANY, folder)
                 self.create_folder.assert_not_awaited()
 
     def test_raw_folder_id_cannot_reserve_upload_numbers(self):
-        self.assertEqual(self.post_batch(existing="folder").status_code, 403)
+        invalid = self.post_batch(existing="folder")
+        self.assertEqual(invalid.status_code, 403)
+        self.assertIn("Change", invalid.json()["detail"])
         self.assertIsNone(self.db.execute("SELECT next_number FROM counters").fetchone())
 
     def test_invalid_photos_are_rejected(self):
@@ -288,6 +291,20 @@ class AlbumLinkTests(UploadTestCase):
             remote.assert_not_called()
         self.assertEqual(len(links), 2)
 
+    def test_shared_link_opens_the_folder_after_the_first_batch(self):
+        link = self.client.post(self.url, json=self.album).json()["id"]
+        batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
+        with (
+            patch.object(drive, "find_folder", return_value=None),
+            patch.object(drive, "new_id", side_effect=["year", "section", "walk"]),
+            patch.object(drive, "create_folder"),
+            patch.object(drive, "verify_folder"),
+        ):
+            result = self.client.post("/api/uploads/batch", json=batch).json()
+        self.assertEqual(result["folder_url"], drive.FOLDER_URL + "walk")
+        shared = self.client.get(f"{self.url}/{link}").json()
+        self.assertEqual(shared["folder_url"], result["folder_url"])
+
     def test_unavailable_and_invalid_albums(self):
         link = self.client.post(self.url, json=self.album).json()["id"]
         with patch.object(group, "album_sections", ("Cubs",)):
@@ -389,6 +406,10 @@ class EventMatchingTests(UploadTestCase):
                 patch.object(drive, "request_json", side_effect=pages),
             ):
                 choices = self.client.get(url).json()[field]
+                self.assertEqual(
+                    {item["title"]: item["folder_url"] for item in choices},
+                    {"Camp": drive.FOLDER_URL + "linked", "Hike": drive.FOLDER_URL + "folder"},
+                )
                 self.assertCountEqual(
                     [(item.get("id"), item["title"], item["sections"]) for item in choices],
                     [("camp", "Camp", ["Cubs"]), (None, "Hike", ["Cubs", "Scouts"])],

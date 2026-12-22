@@ -38,6 +38,10 @@ def read_ticket(request, ticket, purpose):
         or data.get("sub") != user.sub
         or data.get("root") != binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     ):
+        if purpose == "album_match":
+            raise HTTPException(
+                403, "Album selection is no longer valid. Select 'Change' and choose the event again."
+            )
         raise HTTPException(403, "Upload session expired or belongs to another user. Start a new batch.")
     return config, data
 
@@ -123,19 +127,14 @@ async def verify_indexed_photo(request, album, row, digest, size):
     ):
         raise HTTPException(409, "The indexed photo changed in Drive. Check the archive before retrying.")
     parent = file["parents"][0]
-    result = {"verified": True, "duplicate": True, "folder_url": drive.FOLDER_URL + album["folder"]}
     if parent != album["folder"]:
-        folder = await drive.verify_folder(request, parent, fields="name")
-        result.update(
-            current_album=folder.get("name", "Photo archive"),
-            current_url=drive.FOLDER_URL + parent,
-        )
+        await drive.verify_folder(request, parent)
     if pending:
         token = file.get("appProperties", {}).get("uploadToken")
         await upload_index.confirm_upload(
             request, album["root"], checksum, file["id"], token, int(file["size"]), parent
         )
-    return result
+    return {"verified": True, "duplicate": True}
 
 
 def upload_name(album, index, caption):
@@ -216,4 +215,4 @@ async def complete(request, receipt):
     await upload_index.confirm_upload(
         request, data["root"], data["sha256"], data["id"], token, data["size"], data["folder"]
     )
-    return {"verified": True, "folder_url": drive.FOLDER_URL + data["folder"]}
+    return {"verified": True}

@@ -95,7 +95,7 @@ class EventFolder(NamedTuple):
     title: str
 
 
-async def event_folders(request, root_id, year: int, *, exclude):
+async def event_folders(request, root_id, year: int):
     root = escape_query_value(root_id)
     year_folder = await find_folder(request, f"'{root}' in parents and name='{year}'")
     if not year_folder:
@@ -113,7 +113,7 @@ async def event_folders(request, root_id, year: int, *, exclude):
     albums = {}
     async for folder in list_folders(request, query, "id,name,parents,appProperties"):
         key = folder.get("appProperties", {}).get("album", "")
-        if key in exclude or not key.startswith(("manual:", "live:")):
+        if not key.startswith(("manual:", "live:")):
             continue
         parent_ids = folder.get("parents")
         if not parent_ids or parent_ids[0] not in sections:
