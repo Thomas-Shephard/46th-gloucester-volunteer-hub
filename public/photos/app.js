@@ -96,10 +96,7 @@ function showThumbnail(entry) {
   button.setAttribute("aria-label", "Enlarge " + entry.file.name);
   const img = button.querySelector("img");
   const fallback = entry.row.querySelector(".thumb");
-  img.onerror = () => {
-    button.replaceWith(fallback);
-    entry.row.classList.add("no-preview");
-  };
+  img.onerror = () => button.replaceWith(fallback);
   entry.url = URL.createObjectURL(entry.preview);
   img.src = entry.url;
   button.onclick = () => {
@@ -114,10 +111,8 @@ function addRow(entry) {
   const row = $("photo-row").content.firstElementChild.cloneNode(true);
   entry.row = row;
   entry.status = row.querySelector(".photo-status");
-  entry.detail = row.querySelector("small");
   row.querySelector(".thumb").textContent = entry.file.name.split(".").pop().toUpperCase();
   row.title = entry.file.name;
-  row.querySelector("strong").textContent = entry.file.name;
   const remove = row.querySelector(".remove");
   remove.setAttribute("aria-label", "Remove " + entry.file.name);
   remove.onclick = () => {
@@ -191,7 +186,6 @@ async function makeThumbnails() {
         entry.preview = await photoPreview(entry.file);
       } catch {
         entry.preview = null;
-        entry.row.classList.add("no-preview");
         continue;
       }
       if (entry.row.isConnected) showThumbnail(entry);
@@ -256,11 +250,11 @@ const statusIcons = {
   failed: "M9 3v7 M9 14h.1",
 };
 
-function showStatus(entry, state) {
+function showStatus(entry, state, description = state) {
   const { status } = entry;
   status.hidden = false;
   status.dataset.state = state;
-  status.ariaLabel = entry.file.name + ": " + state;
+  status.ariaLabel = entry.file.name + ": " + description;
   status.querySelector("path").setAttribute("d", statusIcons[state]);
 }
 
@@ -315,22 +309,22 @@ async function uploadBatch() {
     }
   }
 
+  const errors = new Set();
   await uploadQueue(files, async (entry, index) => {
     if (entry.outcome) return;
     try {
-      entry.detail.replaceChildren();
       showStatus(entry, "uploading");
       const result = await uploadPhoto(entry, index, requestUpload);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
       showStatus(entry, entry.outcome);
     } catch (error) {
-      showStatus(entry, "failed");
-      entry.detail.textContent = error.message;
+      showStatus(entry, "failed", error.message);
+      errors.add(error.message);
     }
     updateProgress();
   });
-  uploadSummary();
+  uploadSummary(errors);
 }
 
 async function uploadPhoto(entry, index, requestUpload) {
@@ -364,7 +358,7 @@ async function uploadPhoto(entry, index, requestUpload) {
   return complete();
 }
 
-function uploadSummary() {
+function uploadSummary(errors) {
   const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
   for (const entry of files) {
     counts[entry.outcome || "failed"]++;
@@ -374,7 +368,7 @@ function uploadSummary() {
   const messages = [];
   if (uploaded) messages.push(`${uploaded} photo${uploaded === 1 ? "" : "s"} uploaded.`);
   if (duplicate) messages.push(`${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped.`);
-  if (failed) messages.push(`${failed} failed.`);
+  if (failed) messages.push(`${failed} failed.`, ...errors);
   feedback(messages.join(" "), !!failed);
 }
 

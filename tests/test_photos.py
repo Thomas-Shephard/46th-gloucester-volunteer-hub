@@ -655,7 +655,7 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files([unsupported, PHOTO])
         expect(self.feedback).to_contain_text("JPEG, PNG, HEIC or HEIF")
         expect(self.page.locator(".file-row")).to_have_count(1)
-        expect(self.page.locator(".file-row")).to_contain_text("walk.png")
+        expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
 
     def test_damaged_photo_never_starts_a_transfer(self):
         self.config["extensions"] = [".jpg"]
@@ -751,7 +751,7 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        expect(self.page.get_by_text("Access denied.")).to_be_visible()
+        expect(self.feedback).to_have_text("1 failed. Access denied.")
 
     def test_parallel_uploads_share_one_access_renewal(self):
         renewals = []
@@ -883,7 +883,6 @@ class PhotoTests(BrowserTestCase):
         other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
         self.page.locator("#files").set_input_files([PHOTO, other])
         self.page.wait_for_function("window.resumePreview !== undefined")
-        expect(self.page.get_by_text("other.png", exact=True)).to_be_hidden()
         self.upload.click()
         expect(self.feedback).to_have_text("2 duplicates skipped.")
         self.page.evaluate("resumePreview()")
@@ -952,7 +951,7 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
         self.upload.click()
-        expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
+        expect(self.feedback).to_contain_text("1 photo uploaded. 1 failed.")
         expect(self.page.get_by_role("button", name="Change")).to_be_disabled()
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={}), times=1)
         self.upload.click()

@@ -23,8 +23,7 @@
 }
 
 #login-description:empty,
-.events:empty,
-.file-row small:empty {
+.events:empty {
   display: none;
 }
 
@@ -649,7 +648,6 @@ label.text-button {
 }
 .file-row {
   position: relative;
-  overflow-wrap: anywhere;
 }
 .thumb {
   width: 100%;
@@ -660,17 +658,6 @@ label.text-button {
   display: grid;
   place-items: center;
   font-size: 0.75rem;
-}
-.file-row small:not(:empty) {
-  margin-top: 4px;
-}
-.file-row small,
-.file-row strong {
-  display: block;
-  font-size: 0.75rem;
-}
-.file-row:not(.no-preview) strong {
-  display: none;
 }
 .remove,
 .photo-status {
