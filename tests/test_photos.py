@@ -542,6 +542,27 @@ class PhotoTests(BrowserTestCase):
         latest.click()
         expect(self.page.locator("#destination-title")).to_have_text("Latest")
 
+    def test_late_event_list_does_not_clear_a_match_in_new_album(self):
+        pending = []
+        self.page.route("**/api/events?*", lambda route: pending.append(route))
+        match = {**EVENT, "year": 2024}
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [match]}))
+        self.page.clock.install(time="2024-07-02T12:00:00Z")
+        self.page.goto("/photos/")
+        self.page.locator("#search").fill("unrelated")
+        self.page.locator("#choose-new").check()
+        self.page.locator("#choose-existing").check()
+        self.page.locator("#choose-new").check()
+        self.page.get_by_label("Cubs", exact=True).check()
+        self.page.locator("#album-date").fill("2024-07-01")
+        self.page.locator("#matching-events").get_by_text("Camp").click()
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.assertEqual(len(pending), 1)
+        pending[0].fulfill(json={"events": [EVENT]})
+        expect(self.page.locator("#events-status")).to_have_text("No events found.")
+        expect(self.page.locator("#new-album-panel")).to_be_hidden()
+        expect(self.upload).to_be_enabled()
+
     def test_new_event_waits_for_match_check_before_confirmation(self):
         delayed = []
         lookup = "**/api/album-matches?day=2024-05-01"
@@ -622,6 +643,42 @@ class PhotoTests(BrowserTestCase):
           return [...ctx.getImageData(0, 0, 1, 1).data];
         }""")
         self.assertEqual(pixel, [255, 255, 255, 255])
+
+    def test_heic_conversion_keeps_capture_time_and_skips_unsupported_files(self):
+        self.config["extensions"] = [".heic", ".heif", ".png"]
+        source = (Path(__file__).parent / "fixtures" / "metadata.heic").read_bytes()
+        photo: FilePayload = {"name": "camp.HEIC", "mimeType": "image/heic", "buffer": source}
+        unsupported: FilePayload = {"name": "other.heif", "mimeType": "image/heif", "buffer": b"bad"}
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.goto(EVENT_LINK)
+        self.page.evaluate("""() => {
+          const decode = window.createImageBitmap;
+          window.createImageBitmap = file => decode(file.type === "image/heic" ? new ImageData(80, 120) : file);
+        }""")
+        self.page.locator("#files").set_input_files([unsupported, photo])
+        with (
+            self.page.expect_request("/api/uploads/start") as start,
+            self.page.expect_request("/drive") as transfer,
+        ):
+            self.upload.click()
+        expect(self.page.get_by_text("This browser can't open HEIC photos.", exact=False)).to_be_visible()
+        expect(self.summary).to_have_text("1 uploaded")
+        converted = start.value.post_data_json
+        jpeg = transfer.value.post_data_buffer
+        assert converted is not None and jpeg is not None
+        self.assertEqual(transfer.value.method, "PUT")
+        self.assertEqual(converted["photo"], {"name": "camp.jpg", "size": len(jpeg)})
+        self.assertEqual(converted["original_sha256"], hashlib.sha256(source).hexdigest())
+        self.assertEqual(converted["sha256"], hashlib.sha256(jpeg).hexdigest())
+        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        self.assertIn(b"2025:06:23 13:42:20", jpeg)
+        self.assertIn(b"+01:00", jpeg)
+        self.assertNotIn(bytes.fromhex("01120003"), jpeg)
+        self.assertNotIn(bytes.fromhex("88250004"), jpeg)
+        self.assertNotIn(b"PRIVATE", jpeg)
+        self.assertNotIn(b"TEST", jpeg)
 
     def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
         self.page.goto("/photos/")
@@ -734,13 +791,15 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 photo uploaded")
+        expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
 
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [SAVED]}))
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}))
         self.page.get_by_role("button", name="Change").click()
         expect(self.page.locator("#matching-events")).to_contain_text("Walk")
         self.page.get_by_role("radio", name="Existing event").check()
-        expect(self.page.locator("#events")).to_contain_text("Walk")
+        self.page.get_by_role("button", name="Walk").click()
+        expect(self.page.get_by_label("Choose photos")).to_be_visible()
 
     def test_reselecting_an_expired_album_uses_a_fresh_ticket(self):
         self.page.clock.install(time="2024-07-01T12:00:00Z")
@@ -762,27 +821,6 @@ class PhotoTests(BrowserTestCase):
         body = retry.value.post_data_json
         assert body is not None
         self.assertEqual(body["existing"], REFRESHED["existing"])
-
-    def test_late_event_list_does_not_clear_a_match_in_new_album(self):
-        pending = []
-        self.page.route("**/api/events?*", lambda route: pending.append(route))
-        match = {**EVENT, "year": 2024}
-        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [match]}))
-        self.page.clock.install(time="2024-07-02T12:00:00Z")
-        self.page.goto("/photos/")
-        self.page.locator("#search").fill("unrelated")
-        self.page.locator("#choose-new").check()
-        self.page.locator("#choose-existing").check()
-        self.page.locator("#choose-new").check()
-        self.page.get_by_label("Cubs", exact=True).check()
-        self.page.locator("#album-date").fill("2024-07-01")
-        self.page.locator("#matching-events").get_by_text("Camp").click()
-        self.page.locator("#files").set_input_files(PHOTO)
-        self.assertEqual(len(pending), 1)
-        pending[0].fulfill(json={"events": [EVENT]})
-        expect(self.page.locator("#events-status")).to_have_text("No events found.")
-        expect(self.page.locator("#new-album-panel")).to_be_hidden()
-        expect(self.upload).to_be_enabled()
 
     def test_removing_a_photo_preserves_the_other_preview(self):
         self.page.goto(EVENT_LINK)
@@ -834,6 +872,8 @@ class PhotoTests(BrowserTestCase):
         expect(self.feedback).to_be_empty()
 
     def test_denied_upload_does_not_trigger_access_renewal(self):
+        requests = []
+        self.page.on("request", lambda r: requests.append(urlsplit(r.url).path))
         self.page.route(
             "/api/uploads/start", lambda r: r.fulfill(status=403, json={"detail": "Access denied."})
         )
@@ -841,6 +881,7 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.feedback).to_have_text("Access denied.")
+        self.assertNotIn("/api/uploads/resume", requests)
 
     def test_failed_access_renewal_leaves_queued_photos_unprocessed(self):
         self.page.route(
@@ -860,13 +901,20 @@ class PhotoTests(BrowserTestCase):
         self.assertLessEqual(self.page.locator('[data-state="failed"]').count(), 2)
 
     def test_parallel_uploads_share_one_access_renewal(self):
+        pending = []
+        retries = []
         renewals = []
 
         def start(route):
-            if route.request.headers["x-upload-access"] == "access":
-                route.fulfill(status=403, headers={"X-Upload-Access": "expired"}, json={})
-            else:
-                route.fulfill(json={**VERIFIED, "duplicate": True})
+            token = route.request.headers.get("x-upload-access")
+            if token == "access":
+                pending.append(route)
+                if len(pending) == 2:
+                    for initial in pending:
+                        initial.fulfill(status=403, headers={"X-Upload-Access": "expired"}, json={})
+                return
+            retries.append((route.request.post_data_json["index"], token))
+            route.fulfill(json={**VERIFIED, "duplicate": True})
 
         def renew(route):
             renewals.append(route.request.post_data_json)
@@ -879,6 +927,7 @@ class PhotoTests(BrowserTestCase):
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         self.assertEqual(renewals, [{"album": "ticket"}])
+        self.assertCountEqual(retries, [(0, "fresh"), (1, "fresh")])
 
     def test_screen_lock_follows_visible_upload_and_releases_on_error(self):
         self.page.goto(EVENT_LINK)
@@ -890,68 +939,21 @@ class PhotoTests(BrowserTestCase):
             locks.push(lock);
             return lock;
           }}});
-          const fetch = window.fetch;
-          window.fetch = (url, options) => {
-            if (!url.startsWith("/api/uploads/batch")) return fetch(url, options);
-            return new Promise(resolve => {
-              window.failBatch = () => resolve(Response.json({detail: "Unavailable"}, {status: 503}));
-            });
-          };
         }""")
         self.page.locator("#files").set_input_files(PHOTO)
-        self.upload.click()
+        pending = []
+        self.page.route("**/api/uploads/batch*", pending.append)
+        with self.page.expect_request("**/api/uploads/batch*"):
+            self.upload.click()
         progress = self.page.get_by_role("progressbar")
         expect(progress).to_be_visible()
-        self.page.wait_for_function("window.failBatch !== undefined")
         self.page.evaluate("locks[0].release(); document.dispatchEvent(new Event('visibilitychange'))")
-        self.page.evaluate("failBatch()")
+        pending[0].fulfill(status=503, json={"detail": "Unavailable"})
         expect(self.feedback).to_have_text("Unavailable")
         expect(progress).to_be_hidden()
         self.assertEqual(self.page.evaluate("locks.map(lock => lock.released)"), [True, True])
 
-    def test_heic_conversion_keeps_capture_time_and_skips_unsupported_files(self):
-        self.config["extensions"] = [".heic", ".heif", ".png"]
-        source = (Path(__file__).parent / "fixtures" / "metadata.heic").read_bytes()
-        photo: FilePayload = {"name": "camp.HEIC", "mimeType": "image/heic", "buffer": source}
-        unsupported: FilePayload = {"name": "other.heif", "mimeType": "image/heif", "buffer": b"bad"}
-        starts = []
-
-        def duplicate(route):
-            starts.append(route.request.post_data_json)
-            route.fulfill(json={**VERIFIED, "duplicate": True})
-
-        self.page.route("/api/uploads/start", duplicate)
-        self.page.goto(EVENT_LINK)
-        self.page.evaluate("""() => {
-          const decode = window.createImageBitmap;
-          window.createImageBitmap = file => decode(file.type === "image/heic" ? new ImageData(80, 120) : file);
-        }""")
-        self.page.locator("#files").set_input_files([unsupported, photo, PHOTO])
-        self.upload.click()
-        expect(self.page.get_by_text("This browser can't open HEIC photos.", exact=False)).to_be_visible()
-        expect(self.summary).to_have_text("2 duplicates skipped")
-        self.assertCountEqual([start["photo"]["name"] for start in starts], ["camp.jpg", "walk.jpg"])
-        converted = next(start for start in starts if start["index"] == 1)
-        result = self.page.evaluate(
-            """async (bytes) => {
-          const { preparePhoto } = await import("/photos/image.js");
-          const copy = await preparePhoto(new File([Uint8Array.from(bytes)], "camp.HEIC", {type:"image/heic"}));
-          return Array.from(new Uint8Array(await copy.arrayBuffer()));
-        }""",
-            list(source),
-        )
-        jpeg = bytes(result)
-        self.assertEqual(converted["original_sha256"], hashlib.sha256(source).hexdigest())
-        self.assertEqual(converted["sha256"], hashlib.sha256(jpeg).hexdigest())
-        self.assertTrue(jpeg.startswith(b"\xff\xd8"))
-        self.assertIn(b"2025:06:23 13:42:20", jpeg)
-        self.assertIn(b"+01:00", jpeg)
-        self.assertNotIn(bytes.fromhex("01120003"), jpeg)
-        self.assertNotIn(bytes.fromhex("88250004"), jpeg)
-        self.assertNotIn(b"PRIVATE", jpeg)
-        self.assertNotIn(b"TEST", jpeg)
-
-    def test_duplicate_files_and_retry(self):
+    def test_retry_reserves_one_slot_for_identical_files(self):
         starts = []
 
         def duplicate(route):
@@ -967,7 +969,13 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator(".preview")).to_have_count(2)
         self.upload.click()
         expect(self.feedback).to_have_text("Unavailable")
-        self.upload.click()
+        with self.page.expect_request("**/api/uploads/batch*") as batch:
+            self.upload.click()
+        self.assertEqual(batch.value.url, "https://hub.test/api/uploads/batch?event_year=2024")
+        self.assertEqual(
+            batch.value.post_data_json,
+            {"event_id": EVENT["id"], "photos": [{"name": "walk.png", "size": len(PNG)}]},
+        )
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         expect(self.page.get_by_role("img", name="copy.png: duplicate")).to_be_visible()
         self.assertEqual(len(starts), 1)
@@ -1030,13 +1038,17 @@ class PhotoTests(BrowserTestCase):
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 photo uploaded", timeout=8000)
         self.assertEqual(transfers, ["PUT"])
-        expect(self.page.get_by_role("link", name="Open in Drive")).to_have_attribute("href", FOLDER_URL)
-        change = self.page.get_by_role("button", name="Change")
-        expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
-        change.click()
-        self.page.get_by_role("button", name="Camp").click()
-        expect(self.page.get_by_label("Choose photos")).to_be_visible()
         expect(self.feedback).to_be_empty()
+
+    def test_unverified_response_leaves_the_photo_available_for_retry(self):
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json={"verified": False}))
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("1 photo failed")
+        expect(self.page.get_by_role("button", name="Retry")).to_be_enabled()
 
     def test_verification_conflicts_show_one_message_for_the_batch(self):
         message = "Could not verify this upload. Please check the album before retrying."
@@ -1101,7 +1113,13 @@ class PhotoTests(BrowserTestCase):
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json={**VERIFIED, "duplicate": True}))
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION), times=1)
-        self.page.route("/drive", lambda r: r.fulfill(status=200), times=1)
+        transfers = []
+
+        def transfer(route):
+            transfers.append(route.request.method)
+            route.fulfill(status=200)
+
+        self.page.route("/drive", transfer)
         confirmations = []
 
         def interrupt(route):
@@ -1113,9 +1131,11 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 photo failed", timeout=8000)
+        self.assertEqual(transfers, ["PUT"])
         self.assertEqual(confirmations, ["pending"] * 3)
         self.page.reload()
         expect(self.page.locator(".file-row")).to_have_count(0)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 duplicate skipped")
+        self.assertEqual(transfers, ["PUT"])
