@@ -64,7 +64,7 @@ function updateControls() {
   $("overall-progress").hidden = !uploading;
   $("clear").hidden = !files.length || uploading;
   $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
-  $("dropzone").classList.toggle("compact", files.length > 0);
+  $("dropzone").className = files.length ? "text-button" : "dropzone";
   $("files").disabled = locked || !config.uploads_enabled;
   $("dropzone").hidden = locked || !config.uploads_enabled;
   for (const button of document.querySelectorAll(".remove")) button.hidden = locked;
