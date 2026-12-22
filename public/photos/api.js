@@ -27,6 +27,18 @@ export async function api(path, body, access) {
   throw error;
 }
 
+export async function photoRequest(path, body, access) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(path, body, access);
+    } catch (error) {
+      const interrupted = error.cause instanceof TypeError || error.cause?.name === "TimeoutError";
+      if (attempt === 2 || (!interrupted && ![408, 500, 502, 503, 504].includes(error.status))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+    }
+  }
+}
+
 function errorMessage(status, detail) {
   if (status === 401) return "Sign-in expired. Sign in again in another tab, then retry here.";
   if (typeof detail === "string" && detail) return detail;

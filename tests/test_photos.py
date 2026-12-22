@@ -672,7 +672,8 @@ class PhotoTests(BrowserTestCase):
         }
         self.page.locator("#files").set_input_files(damaged)
         self.upload.click()
-        expect(self.page.locator(".file-row small")).to_contain_text("Couldn't read this photo")
+        self.page.get_by_label("Failed: broken.jpg").click()
+        expect(self.page.get_by_text("Couldn't read this photo", exact=False)).to_be_visible()
         self.assertFalse(starts)
 
     def test_reselecting_an_expired_album_uses_a_fresh_ticket(self):
@@ -751,7 +752,8 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        expect(self.page.locator(".file-row small")).to_have_text("Access denied.")
+        self.page.get_by_label("Failed: walk.png").click()
+        expect(self.page.get_by_text("Access denied.")).to_be_visible()
 
     def test_parallel_uploads_share_one_access_renewal(self):
         renewals = []
@@ -823,6 +825,7 @@ class PhotoTests(BrowserTestCase):
         }""")
         self.page.locator("#files").set_input_files([unsupported, photo, PHOTO])
         self.upload.click()
+        self.page.get_by_label("Failed: other.heif").click()
         expect(self.page.get_by_text("This browser can't open HEIC photos.", exact=False)).to_be_visible()
         expect(self.feedback).to_contain_text("2 duplicates skipped")
         self.assertCountEqual([start["photo"]["name"] for start in starts], ["camp.jpg", "walk.jpg"])
@@ -915,12 +918,16 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("heading", name="Upload complete", exact=True)).to_be_visible()
         expect(self.page.get_by_role("progressbar")).to_be_hidden()
         expect(self.upload).to_be_hidden()
-        expect(self.page.get_by_role("link", name="Walk")).to_have_attribute("href", duplicate["current_url"])
+        link = self.page.get_by_role("link", name="Walk")
+        expect(link).to_be_hidden()
+        self.page.get_by_label("Duplicate: walk.png").click()
+        expect(link).to_have_attribute("href", duplicate["current_url"])
 
-    def test_retry_only_verifies_the_unconfirmed_photo_after_a_lost_response(self):
+    def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
         transfers = []
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=503), times=1)
+        self.page.route("/api/uploads/start", lambda r: r.abort(), times=1)
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
         self.page.route("/api/uploads/complete", lambda r: r.abort(), times=1)
 
@@ -930,17 +937,12 @@ class PhotoTests(BrowserTestCase):
 
         self.page.route("/drive", transfer)
         self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
-        change = self.page.get_by_role("button", name="Change")
-        expect(change).to_be_disabled()
+        expect(self.feedback).to_have_text("1 photo uploaded.", timeout=8000)
+        self.assertEqual(transfers, ["PUT"])
         expect(self.page.get_by_role("link", name="Open in Drive")).to_have_attribute("href", FOLDER_URL)
-        with self.page.expect_request("/api/uploads/complete") as retry:
-            self.page.get_by_role("button", name="Retry failed photos").click()
-        self.assertEqual(retry.value.post_data_json, {"receipt": "pending"})
-        expect(self.feedback).to_have_text("2 photos uploaded.")
-        self.assertEqual(transfers, ["PUT", "PUT"])
+        change = self.page.get_by_role("button", name="Change")
         expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
         change.click()
         self.page.get_by_role("button", name="Camp").click()
@@ -964,6 +966,7 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
         self.upload.click()
         expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
+        expect(self.page.get_by_role("button", name="Change")).to_be_disabled()
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={}), times=1)
         self.upload.click()
         expect(self.feedback).to_have_text("2 photos uploaded.")
@@ -973,11 +976,18 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json={**VERIFIED, "duplicate": True}))
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION), times=1)
         self.page.route("/drive", lambda r: r.fulfill(status=200), times=1)
-        self.page.route("/api/uploads/complete", lambda r: r.abort())
+        confirmations = []
+
+        def interrupt(route):
+            confirmations.append(route.request.post_data_json["receipt"])
+            route.abort()
+
+        self.page.route("/api/uploads/complete", interrupt)
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        expect(self.feedback).to_contain_text("1 failed")
+        expect(self.feedback).to_contain_text("1 failed", timeout=8000)
+        self.assertEqual(confirmations, ["pending"] * 3)
         self.page.reload()
         expect(self.page.locator(".file-row")).to_have_count(0)
         self.page.locator("#files").set_input_files(PHOTO)

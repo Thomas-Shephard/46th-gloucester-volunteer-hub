@@ -669,34 +669,50 @@ label.text-button {
   display: block;
   font-size: 0.75rem;
 }
-.file-row:not(.attention, .no-preview) strong {
+.file-row:not(.no-preview) strong {
   display: none;
 }
-.file-row.attention {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 76px 1fr;
-  gap: 12px;
-  order: -1;
-}
-.attention small {
-  color: #8c2821;
-}
-.remove {
+.remove,
+.photo-status,
+.file-row summary {
   position: absolute;
   top: 5px;
   right: 5px;
+  display: grid;
+  place-items: center;
   border: none;
   border-radius: 50%;
   background: #172332cc;
   color: white;
-  font-size: 1.375rem;
+  font-size: 1rem;
+  font-weight: 800;
   width: 28px;
   height: 28px;
   padding: 0;
   line-height: 1;
 }
-.remove:focus-visible {
+.remove {
+  font-size: 1.375rem;
+  font-weight: 400;
+}
+.photo-status {
+  pointer-events: none;
+}
+.photo-status.uploaded {
+  background: #176b48;
+}
+.file-row summary {
+  cursor: pointer;
+  background: #ad2525;
+}
+.file-row summary::-webkit-details-marker {
+  display: none;
+}
+.file-row summary.duplicate {
+  background: var(--link);
+}
+.remove:focus-visible,
+.file-row summary:focus-visible {
   outline-offset: -3px;
   outline-color: white;
 }

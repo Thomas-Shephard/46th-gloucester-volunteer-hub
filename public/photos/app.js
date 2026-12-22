@@ -1,4 +1,4 @@
-import { api } from "./api.js";
+import { api, photoRequest } from "./api.js";
 import { createPicker } from "./picker.js";
 import { batchProgress, photoHash, sendPhoto, uploadQueue } from "./upload.js";
 
@@ -113,7 +113,8 @@ function showThumbnail(entry) {
 function addRow(entry) {
   const row = $("photo-row").content.firstElementChild.cloneNode(true);
   entry.row = row;
-  entry.detail = row.querySelector("small");
+  entry.status = row.querySelector(".photo-status");
+  entry.details = row.querySelector("details");
   row.querySelector(".thumb").textContent = entry.file.name.split(".").pop().toUpperCase();
   row.title = entry.file.name;
   row.querySelector("strong").textContent = entry.file.name;
@@ -248,6 +249,17 @@ $("upload").onclick = async () => {
   }
 };
 
+function showDetails(entry, label, message) {
+  entry.status.hidden = true;
+  const { details } = entry;
+  details.hidden = false;
+  const summary = details.querySelector("summary");
+  summary.ariaLabel = summary.title = label + ": " + entry.file.name;
+  summary.classList.toggle("duplicate", !!entry.outcome);
+  summary.textContent = entry.outcome ? "⧉" : "!";
+  details.querySelector("small").replaceChildren(message);
+}
+
 function duplicateStatus(result) {
   if (!result.current_album) return "Already in this album";
   const status = document.createElement("span");
@@ -302,35 +314,42 @@ async function uploadBatch() {
     const current = access;
     const token = await current;
     try {
-      return await api("/api/uploads/start", body, token);
+      return await photoRequest("/api/uploads/start", body, token);
     } catch (error) {
       if (!error.accessExpired) throw error;
       // Both upload workers can receive the same expiry response.
       if (current === access) access = renewAccess();
-      return api("/api/uploads/start", body, await access);
+      return photoRequest("/api/uploads/start", body, await access);
     }
   }
 
   await uploadQueue(files, async (entry, index) => {
     if (entry.outcome) return;
     try {
-      entry.row.classList.remove("attention");
-      entry.detail.textContent = "";
+      entry.details.open = false;
+      entry.details.hidden = true;
+      entry.status.hidden = false;
+      entry.status.textContent = "…";
+      entry.status.ariaLabel = "Uploading " + entry.file.name;
       const result = await uploadPhoto(entry, index, requestUpload);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
-      if (result.duplicate) entry.detail.replaceChildren(duplicateStatus(result));
+      if (result.duplicate) showDetails(entry, "Duplicate", duplicateStatus(result));
+      else {
+        entry.status.classList.add("uploaded");
+        entry.status.textContent = "✓";
+        entry.status.ariaLabel = "Uploaded " + entry.file.name;
+      }
     } catch (error) {
-      entry.detail.textContent = error.message;
+      showDetails(entry, "Failed", error.message);
     }
-    entry.row.classList.toggle("attention", !entry.outcome);
     updateProgress();
   });
   uploadSummary();
 }
 
 async function uploadPhoto(entry, index, requestUpload) {
-  const complete = () => api("/api/uploads/complete", { receipt: entry.receipt });
+  const complete = () => photoRequest("/api/uploads/complete", { receipt: entry.receipt });
   if (entry.receipt) {
     // A lost response can leave a finished upload waiting for verification.
     try {
