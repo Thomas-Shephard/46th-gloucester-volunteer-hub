@@ -104,6 +104,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#notice")).to_contain_text("Choose another event")
         self.page.get_by_role("button", name="Camp").click()
         expect(self.page.locator("#notice")).to_be_empty()
+        expect(self.page).to_have_url("https://hub.test/photos/")
 
     def test_invalid_album_link_allows_a_new_event_while_events_load(self):
         delayed = []
@@ -151,6 +152,28 @@ class PhotoTests(BrowserTestCase):
         expect(self.page).to_have_url("https://hub.test/photos/")
         self.page.reload()
         expect(self.page.get_by_role("radio", name="New event")).to_be_visible()
+
+    def test_changing_events_discards_a_pending_album_share(self):
+        album = {"name": "Picnic", "sections": ["Cubs"], "year": 1996, "date": None}
+        link_id = "a" * 32
+        delayed = []
+        self.page.route("/api/album-links/" + link_id, lambda r: r.fulfill(json=album))
+        self.page.route("/api/album-links", delayed.append)
+        self.page.add_init_script("""
+            window.shared = [];
+            navigator.share = async ({url}) => shared.push(url);
+            navigator.clipboard.writeText = async url => shared.push(url);
+        """)
+        self.page.goto("/photos/?album=" + link_id)
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        with self.page.expect_request("/api/album-links"):
+            share.click()
+        self.page.get_by_role("button", name="Change").click()
+        self.page.get_by_role("radio", name="Existing event").check()
+        self.page.get_by_role("button", name="Camp").click()
+        delayed[0].fulfill(json={"id": link_id})
+        expect(share).to_be_enabled()
+        self.assertEqual(self.page.evaluate("window.shared"), [])
 
     def test_failed_share_keeps_focus_and_shows_the_validation_message(self):
         link_id = "a" * 32

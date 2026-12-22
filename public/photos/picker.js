@@ -91,7 +91,10 @@ export function createPicker(config) {
 
   function selectDestination(choice) {
     selected = choice;
-    if (choice) $("notice").textContent = "";
+    if (choice && $("notice").textContent) {
+      clearSharedLink();
+      $("notice").textContent = "";
+    }
     share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
     linkStatus.textContent = "";
     const start = Date.parse(choice?.startsAt);
@@ -127,12 +130,16 @@ export function createPicker(config) {
     field.focus();
   }
 
-  change.onclick = () => {
+  function clearSharedLink() {
     const url = new URL(location.href);
     if (url.searchParams.has("event") || url.searchParams.has("album")) {
       for (const key of ["event", "year", "album"]) url.searchParams.delete(key);
       history.replaceState(history.state, "", url);
     }
+  }
+
+  change.onclick = () => {
+    clearSharedLink();
     showChooser();
   };
 
