@@ -23,7 +23,7 @@ uv run --locked ruff check
 uv run --locked ruff format --check
 uv run --locked ty check
 uv run --locked playwright install --only-shell chromium
-uv run --locked python -m unittest discover -s tests
+uv run --locked python -m unittest discover -b -s tests
 node --test tests/*.test.cjs
 uv run --locked pywrangler sync
 node --test tests/*.integration.cjs
