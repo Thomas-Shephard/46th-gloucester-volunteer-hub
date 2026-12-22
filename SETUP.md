@@ -61,6 +61,8 @@ Initialise the Drive index in the `UPLOADS` D1 database before uploading.
 
 Use a separate test folder for local development.
 
+Set `founding_year` and order `album_sections` in `group.py`. Omit Whole Group.
+
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.

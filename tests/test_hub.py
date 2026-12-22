@@ -23,6 +23,8 @@ class HubTests(BrowserTestCase):
         self.page.on("request", lambda request: requests.append(request.url))
         self.page.goto("/?from=home&signin=denied")
         expect(self.login).to_be_visible()
+        self.page.keyboard.press("Tab")
+        expect(self.login).to_be_focused()
         expect(self.login).to_have_attribute("href", "/api/auth/login")
         expect(self.page.get_by_text("another Google account")).to_be_visible()
         expect(self.page.get_by_role("heading", name="Example")).to_be_visible()
@@ -50,6 +52,13 @@ class HubTests(BrowserTestCase):
                 expect(self.page.get_by_text("Loading the Volunteer Hub")).to_be_hidden()
                 self.page.get_by_role("link", name="Try again").click()
                 expect(self.search).to_be_visible()
+
+    def test_skip_link_focuses_search(self):
+        self.page.goto("/")
+        expect(self.search).to_be_visible()
+        self.page.keyboard.press("Tab")
+        self.page.keyboard.press("Enter")
+        expect(self.search).to_be_focused()
 
     def test_directory_links_and_icons(self):
         self.page.goto("/")
