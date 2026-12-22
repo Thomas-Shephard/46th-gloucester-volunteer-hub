@@ -3,8 +3,6 @@ import { createPicker } from "./picker.js";
 
 const $ = (id) => document.getElementById(id);
 
-let picker;
-
 async function start() {
   try {
     const config = await api("/api/config");
@@ -17,7 +15,7 @@ async function start() {
       location.replace(login.href);
       return;
     }
-    picker = createPicker(config, updateControls);
+    const picker = createPicker(config);
     $("loading").hidden = true;
     $("workspace").hidden = false;
     await picker.open();
@@ -27,14 +25,6 @@ async function start() {
   } finally {
     $("loading").hidden = true;
   }
-}
-
-let nextChange;
-function updateControls() {
-  const now = Date.now();
-  const opensAt = picker.updateControls(now);
-  clearTimeout(nextChange);
-  if (opensAt > now) nextChange = setTimeout(updateControls, Math.min(opensAt - now, 86400000));
 }
 
 $("sign-out").onclick = async () => {

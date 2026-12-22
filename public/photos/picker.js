@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 // Drive album tickets last an hour. Leave time to start the upload.
 const REFRESH_AFTER = 55 * 60 * 1000;
 
-export function createPicker(config, onChange) {
+export function createPicker(config) {
   let selected = null;
   const eventYear = $("event-year");
   const status = $("events-status");
@@ -21,23 +21,11 @@ export function createPicker(config, onChange) {
   const matchingEvents = $("matching-events");
   const separate = $("separate-event");
   const london = { timeZone: "Europe/London" };
-  const londonDay = new Intl.DateTimeFormat("sv-SE", london);
   const shortDate = { ...london, day: "numeric", month: "short" };
   const dateFormat = new Intl.DateTimeFormat("en-GB", shortDate);
   const fullDate = new Intl.DateTimeFormat("en-GB", { ...shortDate, year: "numeric" });
   const monthFormat = new Intl.DateTimeFormat("en-GB", { ...london, month: "2-digit" });
   const startFormat = new Intl.DateTimeFormat("en-GB", { ...london, dateStyle: "long", timeStyle: "short" });
-
-  function updateDates() {
-    albumDate.max = londonDay.format();
-    const year = Number(albumDate.max.slice(0, 4));
-    if (Number(eventYear.max) === year) return;
-    eventYear.max = year;
-    const previous = albumYear.value || year;
-    albumYear.replaceChildren();
-    for (let y = year; y >= config.founding_year; y--) albumYear.add(new Option(y, y));
-    albumYear.value = previous;
-  }
 
   function open() {
     for (const name of config.album_sections) {
@@ -49,10 +37,13 @@ export function createPicker(config, onChange) {
       sectionsField.append(label);
     }
     albumDate.min = config.founding_year + "-01-01";
+    albumDate.max = new Date().toLocaleDateString("sv-SE", london);
     eventYear.min = config.founding_year;
-    updateDates();
+    eventYear.max = albumDate.max.slice(0, 4);
     eventYear.value = eventYear.max;
-    $("destination-chooser").addEventListener("focusin", updateDates);
+    for (let year = eventYear.valueAsNumber; year >= config.founding_year; year--) {
+      albumYear.add(new Option(year, year));
+    }
 
     return showMode();
   }
@@ -69,7 +60,9 @@ export function createPicker(config, onChange) {
 
   function selectDestination(choice) {
     selected = choice;
-    onChange();
+    const start = Date.parse(choice?.startsAt);
+    $("event-warning").textContent =
+      start > Date.now() ? `You can upload photos from ${startFormat.format(start)}.` : "";
   }
 
   function showSummary(choice, request) {
@@ -178,10 +171,7 @@ export function createPicker(config, onChange) {
   $("choose-existing").onchange = showMode;
   $("choose-new").onchange = showMode;
   albumName.oninput = updateDraft;
-  albumDate.onchange = () => {
-    updateDates();
-    editAlbum();
-  };
+  albumDate.onchange = editAlbum;
   albumYear.onchange = editAlbum;
   yearOnly.onchange = editAlbum;
 
@@ -199,9 +189,9 @@ export function createPicker(config, onChange) {
 
   const touched = new Set();
   newAlbumPanel.addEventListener("focusout", ({ target, relatedTarget }) => {
-    if (target.matches("button") || matchingEvents.contains(relatedTarget)) return;
-    const field = target.closest("#album-sections") ?? target;
-    if (field.contains(relatedTarget) || touched.has(field)) return;
+    if (matchingEvents.contains(relatedTarget)) return;
+    const field = target.closest("#album-sections, #album-name, #album-date");
+    if (!field || field.contains(relatedTarget) || touched.has(field)) return;
     touched.add(field);
     readAlbum();
   });
@@ -226,11 +216,7 @@ export function createPicker(config, onChange) {
 
   function albumError(invalid, message = "") {
     for (const field of [albumName, sectionsField, albumDate]) {
-      const hint = $(field.id + "-hint");
-      const ids = [hint?.id, field === invalid && "album-error"].filter(Boolean);
-      field.setAttribute("aria-invalid", String(field === invalid));
-      if (ids.length) field.setAttribute("aria-describedby", ids.join(" "));
-      else field.removeAttribute("aria-describedby");
+      field.ariaInvalid = String(field === invalid);
     }
     if ($("album-error").textContent !== message) $("album-error").textContent = message;
     return null;
@@ -313,15 +299,8 @@ export function createPicker(config, onChange) {
     matchStatus.textContent = count === 1 ? "Is this your event?" : "Is one of these your event?";
   }
 
-  function updateControls(now) {
-    const start = Date.parse(selected?.startsAt);
-    const warning = start > now ? `You can upload photos from ${startFormat.format(start)}.` : "";
-    if ($("event-warning").textContent !== warning) $("event-warning").textContent = warning;
-    return start > now ? start : null;
-  }
-
   return {
-    open, updateControls,
+    open,
     get selected() { return selected; },
   };
 }

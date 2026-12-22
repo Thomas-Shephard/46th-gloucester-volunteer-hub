@@ -41,8 +41,7 @@ class PhotoTests(BrowserTestCase):
         self.page.keyboard.press("Tab")
         expect(self.page.get_by_role("radio", name="Existing event")).to_be_focused()
 
-    def test_draft_after_london_midnight_keeps_unresolved_errors(self):
-        self.page.clock.install(time="2025-06-01T22:59:00Z")
+    def test_missing_event_name_stays_flagged_until_corrected(self):
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": []}))
         self.page.goto("/photos/")
         self.page.locator("#choose-new").check()
@@ -51,11 +50,12 @@ class PhotoTests(BrowserTestCase):
         error = self.page.locator("#album-error")
         expect(error).to_contain_text("Enter an event name")
         self.page.get_by_label("Cubs", exact=True).check()
-        self.page.clock.fast_forward(61000)
         self.page.locator("#album-date").fill("2025-06-02")
         expect(error).to_contain_text("Enter an event name")
         expect(name).to_have_attribute("aria-invalid", "true")
+        expect(name).to_have_attribute("aria-errormessage", "album-error")
         name.fill("Camp")
+        expect(name).to_have_attribute("aria-invalid", "false")
         expect(error).to_be_empty()
 
     def test_event_filters_use_london_dates(self):
@@ -81,6 +81,9 @@ class PhotoTests(BrowserTestCase):
         expect(search).to_be_focused()
         expect(search).to_have_value("camp")
         expect(month).to_have_value("07")
+        self.page.clock.set_system_time("2024-07-01T12:00:00Z")
+        self.page.locator(".event").click()
+        expect(warning).to_be_empty()
 
     def test_saved_event_can_be_filtered_and_reselected(self):
         saved = {
