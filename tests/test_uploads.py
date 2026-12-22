@@ -1,20 +1,27 @@
 import unittest
-from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
-from unittest.mock import patch
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import ANY, call, patch
 
-from helpers import CONFIG, ENV, hub_client, sign_in
+from helpers import CONFIG
 from upload_helpers import UploadTestCase
 
 from src.hub import auth
-from src.hub.config import LOCAL
 from src.hub.group import group
 from src.hub.photos import drive, uploads
 from src.hub.photos.routes import NewAlbum, event_destination, sanitise_folder_name, section_folder
 from src.hub.scoutworks import Event, Section
 
 
-class AlbumSectionTests(unittest.TestCase):
+class AlbumDestinationTests(unittest.TestCase):
+    def setUp(self):
+        self.event = Event(
+            id="camp",
+            title="Camp",
+            startsAt=datetime(2026, 6, 30, 23, 30, tzinfo=UTC),
+            endsAt=None,
+            sections=[],
+        )
+
     def test_configured_sections_work_together(self):
         sections = group.album_sections
         self.assertNotIn("Whole Group", sections)
@@ -24,17 +31,6 @@ class AlbumSectionTests(unittest.TestCase):
         album = NewAlbum(name="Camp", sections=list(reversed(sections)), year=group.founding_year)
         self.assertEqual(album.sections, list(sections))
         self.assertLessEqual(len(section_folder(album.sections)), 120)
-
-
-class EventDestinationTests(unittest.TestCase):
-    def setUp(self):
-        self.event = Event(
-            id="camp",
-            title="Camp",
-            startsAt=datetime(2026, 6, 30, 23, 30, tzinfo=UTC),
-            endsAt=None,
-            sections=[],
-        )
 
     def test_london_date_is_used_for_folder_and_filename(self):
         path, prefix = event_destination(self.event)
@@ -62,18 +58,14 @@ class EventDestinationTests(unittest.TestCase):
         self.assertEqual(path[2], "Cubs and Scouts")
 
 
-class UploadBatchTests(unittest.TestCase):
+class UploadBatchTests(UploadTestCase):
     def setUp(self):
-        self.enterContext(patch.object(group, "founding_year", 1980))
+        super().setUp()
         self.enterContext(patch.object(group, "album_sections", ("Cubs", "Scouts", "Music")))
-        self.client = hub_client(SimpleNamespace(**ENV), headers={"Origin": LOCAL})
-        sign_in(self.client)
-        self.enterContext(patch("src.hub.photos.uploads.enabled", return_value=True))
         self.prepare = self.enterContext(patch("src.hub.photos.upload_index.prepare_batch"))
         self.create_folder = self.enterContext(
-            patch("src.hub.photos.drive.get_or_create_album", return_value="folder")
+            patch.object(drive, "get_or_create_album", return_value="drive-folder")
         )
-        self.enterContext(patch("src.hub.photos.upload_index.reserve_numbers", return_value=1))
         self.photo = {"name": "camp.HEIC", "size": 4096}
         self.album = {"name": "Woodland walk", "sections": ["Cubs"], "year": 2024}
 
@@ -85,30 +77,29 @@ class UploadBatchTests(unittest.TestCase):
             url, json={"photos": [self.photo] if photos is None else photos, **destination}
         )
 
+    def batch_claims(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        claims = auth.verify_token(response.json()["album"], CONFIG, "album")
+        assert claims is not None
+        return claims
+
     def test_uploads_open_at_the_event_start(self):
-        now = datetime(2026, 7, 1, 12, tzinfo=UTC)
+        start = datetime(2026, 7, 1, 12, tzinfo=UTC)
+        camp = Event(id="camp", title="Camp", startsAt=start, endsAt=start + timedelta(days=2), sections=[])
         with (
             patch("src.hub.photos.routes.datetime") as clock,
-            patch("src.hub.scoutworks.events_for") as events,
+            patch("src.hub.scoutworks.events_for", return_value=[camp]),
         ):
-            clock.now.return_value = now
-            for offset, expected in [(1, 422), (0, 200), (-1, 200)]:
-                with self.subTest(offset=offset):
-                    events.return_value = [
-                        Event(
-                            id="camp",
-                            title="Camp",
-                            startsAt=now + timedelta(seconds=offset),
-                            endsAt=now + timedelta(days=2),
-                            sections=[],
-                        )
-                    ]
-                    self.create_folder.reset_mock()
-                    response = self.post_batch(event_id="camp", event_year=2026)
-                    self.assertEqual(response.status_code, expected)
-                    if offset > 0:
-                        self.assertIn("hasn't started", response.json()["detail"])
-                        self.create_folder.assert_not_awaited()
+            clock.now.return_value = start - timedelta(seconds=1)
+            response = self.post_batch(event_id="camp", event_year=2026)
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("hasn't started", response.json()["detail"])
+            self.create_folder.assert_not_awaited()
+
+            for now in (start, start + timedelta(seconds=1)):
+                with self.subTest(now=now):
+                    clock.now.return_value = now
+                    self.assertEqual(self.post_batch(event_id="camp", event_year=2026).status_code, 200)
 
     def test_batch_requires_exactly_one_destination(self):
         for destination in [
@@ -122,6 +113,37 @@ class UploadBatchTests(unittest.TestCase):
                 self.assertEqual(self.post_batch(event_year=2026, **destination).status_code, 422)
         self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
+
+    def test_existing_album_tickets_reuse_the_verified_folder_and_filename_prefix(self):
+        folders = {
+            "manual:hike": drive.EventFolder("dated", "Cubs", date(2024, 7, 1), "Hike"),
+            "manual:picnic": drive.EventFolder("old", "Cubs", None, "Group picnic"),
+        }
+        with (
+            patch.object(drive, "event_folders", return_value=folders),
+            patch("src.hub.scoutworks.events_for", return_value=[]) as scoutworks,
+        ):
+            (historical,) = self.client.get("/api/album-matches?year=2024").json()["matches"]
+            self.assertEqual(historical["title"], "Group picnic")
+            scoutworks.assert_not_awaited()
+            (browsed,) = self.client.get("/api/events?year=2024").json()["events"]
+            (suggested,) = self.client.get("/api/album-matches?day=2024-07-01").json()["matches"]
+
+        for source, choice, folder, prefix in [
+            ("year", historical, "old", "2024_Group-picnic"),
+            ("browse", browsed, "dated", "2024-07-01_Hike"),
+            ("day", suggested, "dated", "2024-07-01_Hike"),
+        ]:
+            with self.subTest(source=source), patch.object(drive, "verify_folder") as verify:
+                claims = self.batch_claims(self.post_batch(existing=choice["existing"]))
+                self.assertEqual(claims["prefix"], prefix)
+                self.assertEqual(claims["folder"], folder)
+                verify.assert_awaited_once_with(ANY, folder)
+                self.create_folder.assert_not_awaited()
+
+    def test_raw_folder_id_cannot_reserve_upload_numbers(self):
+        self.assertEqual(self.post_batch(existing="folder").status_code, 403)
+        self.assertIsNone(self.db.execute("SELECT next_number FROM counters").fetchone())
 
     def test_invalid_photos_are_rejected(self):
         for photo in [
@@ -143,10 +165,12 @@ class UploadBatchTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         self.create_folder.assert_not_awaited()
 
-    def test_batch_accepts_the_maximum_count_and_size(self):
+    def test_maximum_batch_reserves_a_number_for_each_photo(self):
         photos = [{"name": f"{i}.jpg", "size": 25 * 1024 * 1024} for i in range(200)]
-        response = self.post_batch(album=self.album, photos=photos)
-        self.assertEqual(response.status_code, 200, response.text)
+        batch = self.batch_claims(self.post_batch(album=self.album, photos=photos))
+        self.assertEqual(batch["count"], 200)
+        following = self.batch_claims(self.post_batch(album=self.album))
+        self.assertEqual(following["first"], 201)
 
     def test_invalid_year_skips_scoutworks(self):
         with patch("src.hub.scoutworks.events_for") as events:
@@ -156,10 +180,32 @@ class UploadBatchTests(unittest.TestCase):
             events.assert_not_awaited()
 
     def test_missing_event_does_not_create_an_album(self):
-        with patch("src.hub.scoutworks.events_for", return_value=[]):
+        walk = Event(id="walk", title="Walk", sections=[], startsAt="2026-01-02T10:00:00Z", endsAt=None)
+        with patch("src.hub.scoutworks.events_for", return_value=[walk]):
             self.assertEqual(self.post_batch(event_id="missing", event_year=2026).status_code, 404)
         self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
+
+    def test_event_batch_uses_stable_id_and_dated_filename(self):
+        camp = Event(
+            id="camp",
+            title="Autumn camp",
+            startsAt="2026-10-16T17:00:00Z",
+            endsAt=None,
+            sections=[{"id": "c", "name": "Cubs"}],
+        )
+        walk = camp.model_copy(update={"id": "walk", "title": "Walk"})
+        with patch("src.hub.scoutworks.events_for", return_value=[walk, camp]):
+            response = self.post_batch(event_id="camp", event_year=2026)
+        data = self.batch_claims(response)
+        path, key = self.create_folder.call_args.args[1:]
+        self.assertEqual(key, "live:camp")
+        self.assertEqual(path, ["2026", "Cubs", "2026-10-16 Autumn camp"])
+        self.assertEqual(data["folder"], "drive-folder")
+        self.assertEqual(
+            uploads.upload_name(data, 0, "roasting campfire marshmallows"),
+            "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
+        )
 
     def album_destination(self, **changes):
         response = self.post_batch(album={**self.album, **changes})
@@ -170,11 +216,16 @@ class UploadBatchTests(unittest.TestCase):
         path, _ = self.album_destination(year=group.founding_year)
         self.assertEqual(path[0], str(group.founding_year))
 
-    def test_album_date_changes_the_folder_and_identity(self):
-        path, key = self.album_destination()
+    def test_album_date_changes_the_folder_identity_and_filename_prefix(self):
+        undated = self.batch_claims(self.post_batch(album=self.album))
+        path, key = self.create_folder.call_args.args[1:]
         self.assertEqual(path, ["2024", "Cubs", "Woodland walk"])
-        dated, dated_key = self.album_destination(date="2024-06-01")
-        self.assertEqual(dated[-1], "2024-06-01 Woodland walk")
+        self.assertEqual(undated["prefix"], "2024_Woodland-walk")
+
+        dated = self.batch_claims(self.post_batch(album={**self.album, "date": "2024-06-01"}))
+        dated_path, dated_key = self.create_folder.call_args.args[1:]
+        self.assertEqual(dated_path[-1], "2024-06-01 Woodland walk")
+        self.assertEqual(dated["prefix"], "2024-06-01_Woodland-walk")
         self.assertNotEqual(key, dated_key)
 
     def test_album_identity_ignores_whitespace_but_distinguishes_sections(self):
@@ -189,7 +240,9 @@ class UploadBatchTests(unittest.TestCase):
         path, _ = self.album_destination(sections=["Music", "Scouts", "Cubs"])
         self.assertEqual(path[1], "Cubs, Scouts and Music")
 
-    def test_invalid_album_details_are_rejected(self):
+    @patch("src.hub.photos.routes.datetime")
+    def test_invalid_album_details_are_rejected(self, clock):
+        clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
         for changes in [
             {"sections": ["Whole Group", "Cubs"]},
             {"sections": ["Cubs", "Cubs"]},
@@ -198,9 +251,11 @@ class UploadBatchTests(unittest.TestCase):
             {"sections": ["../Cubs"]},
             {"name": ".."},
             {"name": "Walk/run"},
+            {"name": "2024-07-01 Walk"},
             {"date": "2023-06-01"},
             {"date": "2024-02-30"},
-            {"year": 2100},
+            {"date": "2024-07-02"},
+            {"year": 2025},
             {"year": group.founding_year - 1},
             {"sections": []},
         ]:
@@ -209,36 +264,6 @@ class UploadBatchTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         self.prepare.assert_not_awaited()
         self.create_folder.assert_not_awaited()
-
-    def test_event_batch_uses_stable_id_and_dated_filename(self):
-        camp = Event(
-            id="camp",
-            title="Autumn camp",
-            startsAt="2026-10-16T17:00:00Z",
-            endsAt=None,
-            sections=[{"id": "c", "name": "Cubs"}],
-        )
-        with patch("src.hub.scoutworks.events_for", return_value=[camp]):
-            response = self.post_batch(event_id="camp", event_year=2026)
-        self.assertEqual(response.status_code, 200)
-        path, key = self.create_folder.call_args.args[1:]
-        self.assertEqual(key, "live:camp")
-        self.assertEqual(path, ["2026", "Cubs", "2026-10-16 Autumn camp"])
-        data = auth.verify_token(response.json()["album"], CONFIG, "album")
-        assert data is not None
-        self.assertEqual(
-            uploads.upload_name(data, 0, "roasting campfire marshmallows"),
-            "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
-        )
-
-    def test_named_album_filename_uses_known_date_or_year(self):
-        for day, stamp in [(None, "2024"), ("2024-06-01", "2024-06-01")]:
-            with self.subTest(day=day):
-                response = self.post_batch(album={**self.album, "date": day})
-                self.assertEqual(response.status_code, 200)
-                data = auth.verify_token(response.json()["album"], CONFIG, "album")
-                assert data is not None
-                self.assertEqual(uploads.upload_name(data, 0, ""), f"{stamp}_Woodland-walk_001.jpg")
 
 
 class AlbumLinkTests(UploadTestCase):
@@ -276,13 +301,64 @@ class AlbumLinkTests(UploadTestCase):
         self.assertEqual(self.client.get(f"{self.url}/{link}").status_code, 401)
         self.assertEqual(self.client.post(self.url, json=self.album).status_code, 401)
 
-    def test_suggested_album_reuses_signed_folder_and_deduplicates_events(self):
-        event = Event(id="camp", title="Camp", startsAt="2024-06-30T23:30:00Z", endsAt=None, sections=[])
+
+class EventMatchingTests(UploadTestCase):
+    def test_nearby_matches_span_new_year_and_show_the_closest_first(self):
+        camp = Event(
+            id="camp",
+            title="Camp",
+            sections=[],
+            startsAt="2023-12-28T10:00:00Z",
+            endsAt="2024-01-01T12:00:00Z",
+        )
+        walk = Event(id="walk", title="Walk", sections=[], startsAt="2024-01-02T10:00:00Z", endsAt=None)
+        old = camp.model_copy(update={"id": "old", "endsAt": None})
+        folders = {
+            "manual:hike": drive.EventFolder("a", "Cubs", date(2023, 12, 31), "Hike"),
+            "manual:trip": drive.EventFolder("b", "Cubs", date(2023, 12, 30), "Trip"),
+        }
+        picnic = drive.EventFolder("c", "Cubs", date(2024, 1, 1), "Picnic")
+        with (
+            patch("src.hub.scoutworks.events_for", side_effect=[[old, camp], [camp, walk]]) as events,
+            patch.object(drive, "event_folders", side_effect=[folders, {"manual:picnic": picnic}]) as albums,
+        ):
+            matches = self.client.get("/api/album-matches?day=2024-01-01").json()["matches"]
+        self.assertEqual(events.await_args_list, [call(2023, ANY), call(2024, ANY)])
+        self.assertEqual([request.args[2] for request in albums.await_args_list], [2023, 2024])
+        self.assertEqual(matches[0]["title"], "Picnic")
+        self.assertCountEqual(
+            [(item["title"], item["year"]) for item in matches[1:-1]],
+            [("Hike", 2023), ("Walk", 2024)],
+        )
+        self.assertEqual(matches[-1]["id"], "camp")
+        self.assertEqual(matches[-1]["year"], 2023)
+
+    def test_only_browsing_shows_upcoming_scoutworks_events(self):
+        event = Event(id="camp", title="Camp", sections=[], startsAt="2024-07-02T10:00:00Z", endsAt=None)
+        folder = drive.EventFolder("id", "Cubs", date(2024, 7, 2), "Walk")
+        with (
+            patch("src.hub.photos.routes.datetime", wraps=datetime) as clock,
+            patch("src.hub.scoutworks.events_for", return_value=[event]),
+            patch.object(drive, "event_folders", return_value={"manual:walk": folder}),
+        ):
+            clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
+            choices = self.client.get("/api/events?year=2024").json()["events"]
+            self.assertEqual([item["title"] for item in choices], ["Camp"])
+            self.assertEqual(self.client.get("/api/album-matches?day=2024-07-01").json(), {"matches": []})
+
+    def test_browsing_and_matching_prefer_scoutworks_over_linked_albums(self):
+        event = Event(
+            id="camp",
+            title="Camp",
+            startsAt="2024-06-30T23:30:00Z",
+            endsAt=None,
+            sections=[Section(name="Cubs")],
+        )
         folders = [
             {
                 "id": "linked",
                 "name": "2024-07-01 Camp",
-                "parents": ["other"],
+                "parents": ["section"],
                 "appProperties": {"album": "live:camp"},
             },
             {
@@ -291,32 +367,29 @@ class AlbumLinkTests(UploadTestCase):
                 "parents": ["section"],
                 "appProperties": {"album": "manual:abc"},
             },
+            {
+                "id": "old",
+                "name": "Group picnic",
+                "parents": ["section"],
+                "appProperties": {"album": "manual:picnic"},
+            },
         ]
-        with (
-            patch("src.hub.scoutworks.events_for", return_value=[event]),
-            patch("src.hub.photos.drive.request_json", return_value={"files": folders}),
-            patch("src.hub.photos.drive.verify_folder", return_value={"name": "Cubs and Scouts"}) as check,
-        ):
-            result = self.client.get("/api/album-matches?day=2024-07-01").json()
-        check.assert_awaited_once()
-        self.assertEqual(check.await_args_list[0].args[1], "section")
-        self.assertEqual(len(result["matches"]), 2)
-        self.assertEqual(result["matches"][0]["id"], "camp")
-        match = result["matches"][1]
-        self.assertEqual(match["title"], "Hike")
-        self.assertEqual(match["sections"], ["Cubs", "Scouts"])
-        body = {"existing": match["existing"], "photos": [{"name": "a.jpg", "size": 10}]}
-        with (
-            patch("src.hub.photos.drive.get_or_create_album") as create,
-            patch("src.hub.photos.drive.verify_folder", return_value={}),
-        ):
-            upload = self.client.post("/api/uploads/batch", json=body).json()
-            claims = auth.verify_token(upload["album"], CONFIG, "album")
-            assert claims is not None
-            self.assertEqual(claims["prefix"], "2024-07-01_Hike")
-            self.assertEqual(claims["folder"], "folder")
-            self.assertEqual(
-                self.client.post("/api/uploads/batch", json={**body, "existing": "folder"}).status_code, 403
-            )
-            self.assertEqual(self.db.execute("SELECT next_number FROM counters").fetchone()[0], 2)
-            create.assert_not_awaited()
+        pages = [
+            {"files": [{"id": "year"}]},
+            {"files": [{"id": "section", "name": "Cubs and Scouts"}]},
+            {"files": folders},
+        ]
+        for url, field in [
+            ("/api/events?year=2024", "events"),
+            ("/api/album-matches?day=2024-07-01", "matches"),
+        ]:
+            with (
+                self.subTest(url=url),
+                patch("src.hub.scoutworks.events_for", return_value=[event]),
+                patch.object(drive, "request_json", side_effect=pages),
+            ):
+                choices = self.client.get(url).json()[field]
+                self.assertCountEqual(
+                    [(item.get("id"), item["title"], item["sections"]) for item in choices],
+                    [("camp", "Camp", ["Cubs"]), (None, "Hike", ["Cubs", "Scouts"])],
+                )
