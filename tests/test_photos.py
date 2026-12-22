@@ -311,14 +311,21 @@ class PhotoTests(BrowserTestCase):
         latest.click()
         expect(self.page.locator("#destination-title")).to_have_text("Latest")
 
-    def test_new_event_without_matches_needs_confirmation(self):
+    def test_new_event_waits_for_match_check_before_confirmation(self):
+        delayed = []
+        lookup = "**/api/album-matches?day=2024-05-01"
+        self.page.route(lookup, delayed.append)
         self.open_new_event()
         name = self.page.get_by_label("Event name", exact=True)
         name.fill("Woodland walk")
         self.page.get_by_label("Cubs", exact=True).check()
         date = self.page.get_by_label("Start date")
-        date.fill("2024-05-01")
-        self.page.get_by_role("button", name="Confirm event").click()
+        with self.page.expect_request(lookup):
+            date.fill("2024-05-01")
+        confirm = self.page.get_by_role("button", name="Confirm event")
+        expect(confirm).to_be_disabled()
+        delayed[0].fulfill(json={"matches": []})
+        confirm.click()
         expect(self.page.get_by_role("heading", name="Woodland walk")).to_be_visible()
         expect(name).to_be_hidden()
         self.page.get_by_role("button", name="Change").click()
