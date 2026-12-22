@@ -68,7 +68,6 @@ class UploadAccessTests(UploadTestCase):
         with (
             patch("src.hub.google.volunteer_member", return_value=True) as member,
             patch("src.hub.photos.drive.get_or_create_album", return_value="folder"),
-            patch("src.hub.photos.upload_index.reserve_numbers", return_value=1),
         ):
             result = self.client.post("/api/uploads/batch", json=batch).json()
             album = result["album"]
@@ -269,10 +268,12 @@ class UploadWorkflowTests(UploadTestCase):
         ):
             response = self.client.post("/api/uploads/start", json=body)
             self.assertEqual(response.status_code, 200, response.text)
+            session = response.json()
+            self.assertEqual(session["url"], UPLOAD_URL)
             meta = remote.await_args_list[0].args[1]
             self.assertNotIn("@", str(meta))
         file = {**meta, "size": "10", "sha256Checksum": body["sha256"]}
-        return body, {"receipt": response.json()["receipt"]}, file
+        return body, {"receipt": session["receipt"]}, file
 
     def test_retry_requires_a_known_upload_token(self):
         body, _, file = self.start_upload()
@@ -314,6 +315,8 @@ class UploadWorkflowTests(UploadTestCase):
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 200)
             body["sha256"] = "c" * 64
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 200)
+            for call in upload.await_args_list:
+                self.assertEqual(call.args[1]["appProperties"]["originalSha256"], body["original_sha256"])
             body["original_sha256"] = "d" * 64
             body["sha256"] = "e" * 64
             self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 409)
