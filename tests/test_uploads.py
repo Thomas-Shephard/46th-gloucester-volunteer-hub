@@ -312,7 +312,7 @@ class AlbumLinkTests(UploadTestCase):
             self.assertEqual(self.client.get(url).json(), {**self.album, "folder_url": result["folder_url"]})
             (lookup,) = remote.await_args_list
             self.assertEqual(lookup.args[1].partition("?")[0], "files/walk")
-        with patch.object(drive, "request_json", return_value={"trashed": True}):
+        with patch.object(drive, "request_json", return_value={"parents": [ROOT], "trashed": True}):
             self.assertEqual(self.client.get(url).json(), self.album)
         with patch.object(drive, "request_json", side_effect=HTTPException(502)):
             self.assertEqual(self.client.get(url).status_code, 502)
@@ -410,8 +410,9 @@ class EventMatchingTests(UploadTestCase):
             patch.object(drive, "event_folders", return_value=folders),
         ):
             clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
-            choices = self.client.get("/api/events?year=2024").json()["events"]
-            self.assertEqual([item["title"] for item in choices], ["Camp"])
+            (choice,) = self.client.get("/api/events?year=2024").json()["events"]
+            self.assertEqual(choice["title"], event.title)
+            self.assertEqual(datetime.fromisoformat(choice["startsAt"]), event.startsAt)
             self.assertEqual(self.client.get("/api/album-matches?day=2024-07-01").json(), {"matches": []})
 
     def test_browsing_and_matching_prefer_scoutworks_over_linked_albums(self):
