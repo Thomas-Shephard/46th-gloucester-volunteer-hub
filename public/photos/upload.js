@@ -58,7 +58,7 @@ export async function sendPhoto(url, file, progress) {
       return;
     }
     if (result.status === 0 || result.status >= 500) {
-      if (retries === 2) throw new Error("Connection interrupted. Keep this page open and retry.");
+      if (retries === 2) throw new Error("Connection interrupted. Retry this photo.");
       retries++;
       await new Promise((resolve) => setTimeout(resolve, retries * 1000));
       if (document.hidden)
@@ -70,7 +70,7 @@ export async function sendPhoto(url, file, progress) {
       throw new Error("Drive couldn't continue this upload. Retry this photo.");
     const next = nextOffset(result.getResponseHeader("Range"), end);
     if (!probe && next <= offset)
-      throw new Error("Upload did not advance. Keep this page open and retry.");
+      throw new Error("Upload did not advance. Retry this photo.");
     offset = next;
     progress(offset / file.size);
     probe = false;

@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 // Drive album tickets last an hour. Leave time to start the upload.
 const REFRESH_AFTER = 55 * 60 * 1000;
 
-export function createPicker(config) {
+export function createPicker(config, onChange) {
   let selected = null;
   const eventYear = $("event-year");
   const status = $("events-status");
@@ -69,14 +69,14 @@ export function createPicker(config) {
 
   async function restoreAlbum(albumId) {
     if (!/^[a-f0-9]{32}$/.test(albumId)) throw new Error("This album link isn't valid. Ask for a new link.");
-    const album = await api("/api/album-links/" + albumId);
+    const { folder_url, ...album } = await api("/api/album-links/" + albumId);
     $("choose-new").checked = true;
     albumName.value = album.name;
     for (const input of sectionsField.elements) input.checked = album.sections.includes(input.value);
     albumYear.value = album.year;
     albumDate.value = album.date || "";
     yearOnly.checked = !album.date;
-    showSummary({ album, title: album.name });
+    showSummary({ album, title: album.name, folder_url });
   }
 
   function showMode() {
@@ -89,13 +89,22 @@ export function createPicker(config) {
     return loadEvents();
   }
 
+  let startTimer;
+  let startsAt;
   function selectDestination(choice) {
     selected = choice;
     share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
     linkStatus.textContent = "";
-    const start = Date.parse(choice?.startsAt);
-    $("event-warning").textContent =
-      start > Date.now() ? `You can upload photos from ${startFormat.format(start)}.` : "";
+    startsAt = Date.parse(choice?.startsAt);
+    clearTimeout(startTimer);
+    function updateStart() {
+      const remaining = startsAt - Date.now();
+      $("event-warning").textContent =
+        remaining > 0 ? `You can upload photos from ${startFormat.format(startsAt)}.` : "";
+      if (remaining > 0) startTimer = setTimeout(updateStart, Math.min(remaining, 86400000));
+      onChange();
+    }
+    updateStart();
   }
 
   function chooseDestination(choice, request) {
@@ -174,7 +183,7 @@ export function createPicker(config) {
     renderEvents(data.events, year);
     if (linkedId) {
       const event = data.events.find((event) => event.id === linkedId);
-      if (event) showSummary({ ...event, year });
+      if (event) showSummary(event);
       else $("notice").textContent = "This event isn't available. Choose another event.";
     }
   }
@@ -199,11 +208,12 @@ export function createPicker(config) {
 
   function renderEvents(events, year) {
     for (const event of events) {
+      event.year = year;
       const start = new Date(event.startsAt);
       const button = eventRow(event, start);
       button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
-      button.onclick = () => chooseDestination({ ...event, year }, eventRequest);
+      button.onclick = () => chooseDestination(event, eventRequest);
       list.append(button);
     }
     filterEvents();
@@ -396,6 +406,13 @@ export function createPicker(config) {
 
   return {
     open,
+    setFolder(url) {
+      if (selected.folder_url === url) return;
+      selected.folder_url = url;
+      eventRequest = null;
+      lookup = null;
+    },
+    get future() { return startsAt > Date.now(); },
     get selected() { return selected; },
   };
 }

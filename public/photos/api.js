@@ -1,8 +1,9 @@
-export async function api(path, body) {
+export async function api(path, body, access) {
   const options = { signal: AbortSignal.timeout(60_000) };
   if (body !== undefined) {
     options.method = "POST";
     options.headers = { "Content-Type": "application/json" };
+    if (access) options.headers["X-Upload-Access"] = access;
     options.body = JSON.stringify(body);
   }
 
@@ -20,7 +21,22 @@ export async function api(path, body) {
     if (!(cause instanceof SyntaxError) || !response) throw cause;
   }
 
-  throw new Error(errorMessage(response.status, data?.detail));
+  const error = new Error(errorMessage(response.status, data?.detail));
+  error.status = response.status;
+  error.accessExpired = response.status === 403 && response.headers.get("X-Upload-Access") === "expired";
+  throw error;
+}
+
+export async function photoRequest(path, body, access) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api(path, body, access);
+    } catch (error) {
+      const interrupted = error.cause instanceof TypeError || error.cause?.name === "TimeoutError";
+      if (attempt === 2 || (!interrupted && ![408, 500, 502, 503, 504].includes(error.status))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+    }
+  }
 }
 
 function errorMessage(status, detail) {

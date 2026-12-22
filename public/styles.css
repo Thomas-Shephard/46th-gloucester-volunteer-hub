@@ -64,7 +64,8 @@ button[aria-disabled="true"] {
   color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
-:focus-visible {
+:focus-visible,
+#dropzone:has(:focus-visible) {
   outline: var(--focus);
   outline-offset: 3px;
 }
@@ -222,7 +223,8 @@ h2 {
 }
 
 .page-links,
-#destination-summary {
+#destination-summary,
+.file-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -482,7 +484,9 @@ input[type="checkbox"] {
 }
 .destination-actions {
   display: flex;
-  gap: 16px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 #share-upload {
   min-width: 44px;
@@ -550,11 +554,225 @@ input[type="checkbox"] {
 small {
   color: var(--muted);
 }
+
+/* Photo selection */
+.file-heading {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.file-heading h2 {
+  margin: 0 auto 0 0;
+}
+#dropzone {
+  position: relative;
+}
+label.text-button {
+  display: flex;
+  align-items: center;
+  font-weight: 400;
+}
+.text-button svg,
+.text-button .drop-hint {
+  display: none;
+}
+.dropzone {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 12px;
+  border: 2px dashed #a3bac9;
+  border-radius: 10px;
+  background: #f8fbfd;
+  text-align: center;
+}
+.dropzone #choose-label {
+  font-weight: 900;
+}
+.dropzone #choose-label,
+.dropzone svg {
+  color: var(--link);
+}
+.dropzone:hover,
+.dragging .dropzone {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+#dropzone input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+#files::file-selector-button {
+  cursor: inherit;
+}
+@media (pointer: coarse) {
+  .drop-hint {
+    display: none;
+  }
+}
+.primary,
+.secondary {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 700;
+}
+.primary {
+  background: var(--link);
+  color: white;
+}
+.secondary {
+  background: white;
+  color: var(--link);
+}
 .text-button {
   color: var(--accent);
   text-decoration: underline;
 }
 
+/* Selected photos */
+#skip-upload:focus {
+  position: static;
+}
+.file-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 42svh;
+  overflow-y: auto;
+}
+.file-list:not(:empty) {
+  margin-top: 12px;
+}
+.file-row {
+  position: relative;
+}
+.thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #e8eef2;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+}
+.remove,
+.photo-status {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: #172332cc;
+  color: white;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  line-height: 1;
+}
+.remove {
+  font-size: 22px;
+  font-weight: 400;
+}
+.photo-status {
+  pointer-events: none;
+}
+.photo-status[data-state="uploaded"] {
+  background: #176b48;
+}
+.photo-status[data-state="failed"] {
+  background: #ad2525;
+}
+.photo-status[data-state="duplicate"] {
+  background: var(--link);
+}
+.remove:focus-visible {
+  outline-offset: -3px;
+  outline-color: white;
+}
+@media (max-width: 640px) {
+  .file-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Photo viewer */
+.preview,
+#photo-viewer {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.preview {
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+}
+.preview:focus-visible {
+  outline-offset: -3px;
+}
+#photo-viewer {
+  max-width: 96vw;
+}
+#photo-viewer::backdrop {
+  background: #111827ed;
+}
+#photo-viewer form {
+  text-align: right;
+  margin-bottom: 8px;
+}
+#full-photo {
+  display: block;
+  max-width: 94vw;
+  max-height: min(80dvh, 100dvh - 6rem);
+  background: white;
+}
+
+/* Upload status */
+#upload {
+  margin-top: 16px;
+}
+#upload-summary:not(:empty) {
+  margin-top: 4px;
+}
+#overall-progress {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 16px;
+  font-size: 0.875rem;
+}
+#progress-bar {
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--selected);
+}
+#progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+#progress-bar::-webkit-progress-value {
+  background: var(--link);
+  border-radius: 8px;
+}
+#progress-bar::-moz-progress-bar {
+  background: var(--link);
+  border-radius: 8px;
+}
+@media (forced-colors: active) {
+  #progress-bar {
+    appearance: auto;
+  }
+}
 @media (max-width: 480px) {
   main {
     padding: 0 16px;
@@ -563,5 +781,8 @@ small {
 
   :where(#workspace) section {
     padding: 16px;
+  }
+  #upload {
+    width: 100%;
   }
 }
