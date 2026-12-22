@@ -85,23 +85,33 @@ async def claim_position(
         raise HTTPException(409, "This place in the batch belongs to another photo. Start a new batch.")
 
 
-async def find_photo(request: Request, root_id: str, sha256: str, original_sha256: str | None) -> dict | None:
+# An earlier transfer can still finish after its reservation changes.
+MATCHING_FILES = """
+    SELECT file_id FROM photos WHERE root_id = ?1 AND sha256 IN (?2, ?3)
+    UNION ALL
+    SELECT file_id FROM photos WHERE root_id = ?1 AND original_sha256 IN (?2, ?3)
+    UNION ALL
+    SELECT file_id FROM upload_attempts WHERE root_id = ?1 AND sha256 IN (?2, ?3)
+    UNION ALL
+    SELECT file_id FROM upload_attempts WHERE root_id = ?1 AND original_sha256 IN (?2, ?3)
+"""
+
+
+async def find_photo(
+    request: Request, root_id: str, sha256: str, original_sha256: str | None, *, exclude: str = ""
+) -> dict | None:
     return await query(
         request,
-        """
-        SELECT * FROM (
-            SELECT file_id, reservation_owner, sha256, stored_size
-            FROM photos WHERE root_id = ?1 AND sha256 IN (?2, ?3)
-            UNION ALL
-            SELECT file_id, reservation_owner, sha256, stored_size
-            FROM photos WHERE root_id = ?1 AND original_sha256 IN (?2, ?3)
-        )
+        f"""
+        SELECT file_id, reservation_owner, sha256, stored_size
+        FROM photos WHERE root_id = ?1 AND file_id IN ({MATCHING_FILES}) AND file_id <> ?4
         ORDER BY reservation_owner IS NULL DESC, sha256 = ?2 DESC
         LIMIT 1
         """,
         root_id,
         sha256,
         original_sha256 or sha256,
+        exclude,
     )
 
 
@@ -112,28 +122,18 @@ async def reserve_photo(
     file_id: str,
     owner: str,
     original_sha256: str | None = None,
-    size: int = 0,
+    *,
+    size: int,
 ) -> str | None:
-    # A concurrent upload may have saved the original as its stored file, or vice versa.
     row = await query(
         request,
-        """
-        WITH incoming(root_id, sha256, file_id, owner, original_sha256, size) AS (
-            VALUES (?, ?, ?, ?, nullif(?, ''), nullif(?, 0))
-        )
+        f"""
         INSERT INTO photos (
-            root_id, sha256, file_id, reservation_owner, expires_at, original_sha256, stored_size
+            root_id, sha256, original_sha256, file_id, reservation_owner, stored_size, expires_at
         )
-        SELECT root_id, sha256, file_id, owner, unixepoch() + ?, original_sha256, size
-        FROM incoming AS i
-        WHERE NOT EXISTS (
-            SELECT 1 FROM photos
-            WHERE root_id = i.root_id AND original_sha256 = i.sha256 AND file_id <> i.file_id
-        ) AND NOT EXISTS (
-            SELECT 1 FROM photos
-            WHERE root_id = i.root_id AND sha256 = i.original_sha256 AND file_id <> i.file_id
-        )
-        ON CONFLICT DO UPDATE SET
+        SELECT ?1, ?2, nullif(?3, ''), ?4, ?5, ?6, unixepoch() + ?7
+        WHERE NOT EXISTS (SELECT 1 FROM ({MATCHING_FILES}) WHERE file_id <> ?4)
+        ON CONFLICT (root_id, file_id) DO UPDATE SET
             reservation_owner = excluded.reservation_owner,
             expires_at = excluded.expires_at,
             sha256 = excluded.sha256,
@@ -145,9 +145,9 @@ async def reserve_photo(
         """,
         root_id,
         sha256,
+        original_sha256 or "",
         file_id,
         owner,
-        original_sha256 or "",
         size,
         RESERVATION_SECONDS,
     )
@@ -162,6 +162,8 @@ async def record_attempt(
     album_id: str,
     pending_name: str,
     owner: str,
+    sha256: str,
+    size: int,
 ) -> None:
     row = await query(
         request,
@@ -174,6 +176,7 @@ async def record_attempt(
                sha256, original_sha256, stored_size
         FROM photos
         WHERE root_id = ?2 AND file_id = ?3 AND reservation_owner = ?7
+          AND sha256 = ?8 AND stored_size = ?9
         RETURNING token
         """,
         token,
@@ -183,6 +186,8 @@ async def record_attempt(
         album_id,
         pending_name,
         owner,
+        sha256,
+        size,
     )
     if not row:
         raise HTTPException(409, "This photo is no longer reserved. Please retry the upload.")
@@ -190,7 +195,7 @@ async def record_attempt(
 
 async def confirm_upload(
     request: Request, root_id: str, sha256: str, file_id: str, token: str | None, size: int, album_id: str
-) -> None:
+) -> str | None:
     if not token:
         raise HTTPException(409, "Drive has not confirmed the upload reference. Please try again.")
     # A late transfer can finish after a different encoding has reclaimed the reservation.
@@ -222,7 +227,7 @@ async def confirm_upload(
               WHERE other.root_id = photos.root_id AND other.file_id <> photos.file_id
                 AND other.original_sha256 IN (attempt.sha256, attempt.original_sha256)
           )
-        RETURNING file_id
+        RETURNING original_sha256
         """,
         token,
         root_id,
@@ -232,19 +237,22 @@ async def confirm_upload(
         album_id,
     )
     if row:
-        return
+        return row["original_sha256"]
 
     already_confirmed = await query(
         request,
         """
-        SELECT 1 FROM photos
-        WHERE root_id = ? AND file_id = ? AND sha256 = ? AND upload_token = ? AND stored_size = ?
+        SELECT original_sha256 FROM photos
+        WHERE root_id = ? AND file_id = ? AND sha256 = ? AND upload_token = ?
+          AND stored_size = ? AND upload_album_id = ?
         """,
         root_id,
         file_id,
         sha256,
         token,
         size,
+        album_id,
     )
     if not already_confirmed:
         raise HTTPException(409, "Could not verify this upload. Please check the album before retrying.")
+    return already_confirmed["original_sha256"]

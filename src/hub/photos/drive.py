@@ -95,7 +95,7 @@ class EventFolder(NamedTuple):
     title: str
 
 
-async def event_folders(request, root_id, year: int, *, exclude):
+async def event_folders(request, root_id, year: int):
     root = escape_query_value(root_id)
     year_folder = await find_folder(request, f"'{root}' in parents and name='{year}'")
     if not year_folder:
@@ -113,7 +113,7 @@ async def event_folders(request, root_id, year: int, *, exclude):
     albums = {}
     async for folder in list_folders(request, query, "id,name,parents,appProperties"):
         key = folder.get("appProperties", {}).get("album", "")
-        if key in exclude or not key.startswith(("manual:", "live:")):
+        if not key.startswith(("manual:", "live:")):
             continue
         parent_ids = folder.get("parents")
         if not parent_ids or parent_ids[0] not in sections:
@@ -136,17 +136,22 @@ def escape_query_value(value):
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
+async def cached_folder_is_valid(request, folder_id: str) -> bool:
+    try:
+        await verify_folder(request, folder_id)
+    except HTTPException as exc:
+        if exc.status_code == 409:
+            return False
+        raise
+    return True
+
+
 async def get_or_create_album(request, path, key):
     root_id = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     slot = "album:" + key
     cached = await upload_index.find_folder(request, root_id, slot)
-    if cached:
-        try:
-            await verify_folder(request, cached)
-            return cached
-        except HTTPException as exc:
-            if exc.status_code != 409:
-                raise
+    if cached and await cached_folder_is_valid(request, cached):
+        return cached
 
     folder = await find_folder(
         request,

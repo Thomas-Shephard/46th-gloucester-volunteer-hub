@@ -1,6 +1,7 @@
 import hashlib
 import re
 import secrets
+from typing import Literal
 
 from fastapi import HTTPException
 
@@ -38,6 +39,10 @@ def read_ticket(request, ticket, purpose):
         or data.get("sub") != user.sub
         or data.get("root") != binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     ):
+        if purpose == "album_match":
+            raise HTTPException(
+                403, "Album selection is no longer valid. Select 'Change' and choose the event again."
+            )
         raise HTTPException(403, "Upload session expired or belongs to another user. Start a new batch.")
     return config, data
 
@@ -75,24 +80,35 @@ def check_upload_access(request, config, subject, batch):
         )
 
 
-async def find_or_reserve_photo(request, album, digest, size, owner, original=None):
+async def find_or_reserve_photo(request, album, digest, size, owner, original=None) -> str | None:
     root_id = album["root"]
     row = await upload_index.find_photo(request, root_id, digest, original)
     if row:
-        duplicate = await verify_indexed_photo(request, album, row, digest, size)
-        if duplicate:
-            return duplicate, None
-        file_id = row["file_id"]
-    else:
-        file_id = await drive.new_id(request)
+        match = await resolve_indexed_photo(request, album, row, digest, size, original)
+        if match == "duplicate":
+            return None
+        if match == "different":
+            row = None
+    file_id = row["file_id"] if row else await drive.new_id(request)
 
-    reserved = await upload_index.reserve_photo(request, root_id, digest, file_id, owner, original, size)
-    if not reserved:
-        raise HTTPException(409, "Another upload has this photo. Please try again shortly.")
-    return None, reserved
+    reserved = await upload_index.reserve_photo(request, root_id, digest, file_id, owner, original, size=size)
+    if reserved:
+        return reserved
+
+    if row and original and original != digest:
+        other = await upload_index.find_photo(request, root_id, digest, original, exclude=row["file_id"])
+        if other:
+            match = await resolve_indexed_photo(request, album, other, digest, size, original)
+            if match == "duplicate":
+                return None
+            if match == "missing":
+                raise HTTPException(409, "Conflicting uploads. Ask a group admin to check this photo.")
+    raise HTTPException(409, "Another upload has this photo. Please try again shortly.")
 
 
-async def verify_indexed_photo(request, album, row, digest, size):
+async def resolve_indexed_photo(
+    request, album, row, digest, size, original
+) -> Literal["duplicate", "missing", "different"]:
     pending = row["reservation_owner"] is not None
     try:
         file = await drive.request_json(
@@ -101,7 +117,7 @@ async def verify_indexed_photo(request, album, row, digest, size):
         )
     except HTTPException as exc:
         if pending and exc.status_code == 409:
-            return None
+            return "missing"
         raise
 
     checksum = file.get("sha256Checksum")
@@ -123,19 +139,16 @@ async def verify_indexed_photo(request, album, row, digest, size):
     ):
         raise HTTPException(409, "The indexed photo changed in Drive. Check the archive before retrying.")
     parent = file["parents"][0]
-    result = {"verified": True, "duplicate": True, "folder_url": drive.FOLDER_URL + album["folder"]}
     if parent != album["folder"]:
-        folder = await drive.verify_folder(request, parent, fields="name")
-        result.update(
-            current_album=folder.get("name", "Photo archive"),
-            current_url=drive.FOLDER_URL + parent,
-        )
+        await drive.verify_folder(request, parent)
     if pending:
         token = file.get("appProperties", {}).get("uploadToken")
-        await upload_index.confirm_upload(
+        uploaded_original = await upload_index.confirm_upload(
             request, album["root"], checksum, file["id"], token, int(file["size"]), parent
         )
-    return result
+        if {checksum, uploaded_original}.isdisjoint({digest, original or digest}):
+            return "different"
+    return "duplicate"
 
 
 def upload_name(album, index, caption):
@@ -159,11 +172,11 @@ async def start_file(request, body):
         request, root_id, owner, body.original_sha256 or body.sha256, album_data["exp"]
     )
     await drive.verify_folder(request, album_data["folder"])
-    duplicate, file_id = await find_or_reserve_photo(
+    file_id = await find_or_reserve_photo(
         request, album_data, body.sha256, photo.size, owner, body.original_sha256
     )
-    if duplicate:
-        return duplicate
+    if file_id is None:
+        return {"verified": True, "duplicate": True}
 
     name = upload_name(album_data, body.index, "")
     token = secrets.token_hex(16)
@@ -181,7 +194,9 @@ async def start_file(request, body):
         photo.size,
         config.app_origin,
     )
-    await upload_index.record_attempt(request, token, root_id, file_id, album_data["folder"], "", owner)
+    await upload_index.record_attempt(
+        request, token, root_id, file_id, album_data["folder"], "", owner, body.sha256, photo.size
+    )
     receipt = auth.sign_token(
         {
             "sub": album_data["sub"],
@@ -216,4 +231,4 @@ async def complete(request, receipt):
     await upload_index.confirm_upload(
         request, data["root"], data["sha256"], data["id"], token, data["size"], data["folder"]
     )
-    return {"verified": True, "folder_url": drive.FOLDER_URL + data["folder"]}
+    return {"verified": True}

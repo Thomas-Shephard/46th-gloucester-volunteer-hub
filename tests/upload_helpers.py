@@ -47,10 +47,10 @@ class IndexTestCase(unittest.IsolatedAsyncioTestCase):
         self.env = SimpleNamespace(GOOGLE_DRIVE_PHOTO_ARCHIVE_ID=ROOT, UPLOADS=self.db)
         self.request = Request({"type": "http", "env": self.env})
 
-    async def begin_upload(self, file_id, folder="folder", owner="owner"):
+    async def begin_upload(self, file_id, sha256, size, folder="folder", owner="owner"):
         self.request.state.session = SimpleNamespace(user=SimpleNamespace(email="leader@example.org"))
         token = secrets.token_hex(16)
-        await upload_index.record_attempt(self.request, token, ROOT, file_id, folder, "", owner)
+        await upload_index.record_attempt(self.request, token, ROOT, file_id, folder, "", owner, sha256, size)
         return token
 
 

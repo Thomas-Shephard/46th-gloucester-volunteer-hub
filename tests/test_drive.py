@@ -63,7 +63,7 @@ class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
         year = {"files": [{"id": "year"}]}
         sections = {"files": [{"id": "cubs", "name": "Cubs"}]}
         with patch.object(drive, "request_json", side_effect=[year, sections, *pages]):
-            return await drive.event_folders(None, ROOT, 2024, exclude=set())
+            return await drive.event_folders(None, ROOT, 2024)
 
     async def test_folder_search_follows_empty_pages(self):
         pages = [{"files": [], "nextPageToken": "next"}, {"files": [{"id": "one"}]}]
@@ -126,7 +126,7 @@ class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
             return {"files": [self.album]}
 
         with patch.object(drive, "request_json", side_effect=respond):
-            found = await drive.event_folders(None, ROOT, 2024, exclude=set())
+            found = await drive.event_folders(None, ROOT, 2024)
         self.assertEqual(found, {"manual:walk": drive.EventFolder("album", "Cubs", date(2024, 7, 1), "Walk")})
 
     async def test_album_search_ignores_moved_unrecognised_and_wrong_year_folders(self):
