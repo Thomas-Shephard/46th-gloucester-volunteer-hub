@@ -672,7 +672,6 @@ class PhotoTests(BrowserTestCase):
         }
         self.page.locator("#files").set_input_files(damaged)
         self.upload.click()
-        self.page.get_by_label("Failed: broken.jpg").click()
         expect(self.page.get_by_text("Couldn't read this photo", exact=False)).to_be_visible()
         self.assertFalse(starts)
 
@@ -752,7 +751,6 @@ class PhotoTests(BrowserTestCase):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        self.page.get_by_label("Failed: walk.png").click()
         expect(self.page.get_by_text("Access denied.")).to_be_visible()
 
     def test_parallel_uploads_share_one_access_renewal(self):
@@ -825,7 +823,6 @@ class PhotoTests(BrowserTestCase):
         }""")
         self.page.locator("#files").set_input_files([unsupported, photo, PHOTO])
         self.upload.click()
-        self.page.get_by_label("Failed: other.heif").click()
         expect(self.page.get_by_text("This browser can't open HEIC photos.", exact=False)).to_be_visible()
         expect(self.feedback).to_contain_text("2 duplicates skipped")
         self.assertCountEqual([start["photo"]["name"] for start in starts], ["camp.jpg", "walk.jpg"])
@@ -914,13 +911,13 @@ class PhotoTests(BrowserTestCase):
         other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
         self.page.locator("#files").set_input_files([PHOTO, other])
         self.upload.click()
-        expect(self.feedback).to_have_text("1 photo uploaded. 1 duplicate skipped.")
+        expect(self.feedback).to_contain_text("1 photo uploaded. 1 duplicate skipped.")
         expect(self.page.get_by_role("heading", name="Upload complete", exact=True)).to_be_visible()
         expect(self.page.get_by_role("progressbar")).to_be_hidden()
         expect(self.upload).to_be_hidden()
         link = self.page.get_by_role("link", name="Walk")
-        expect(link).to_be_hidden()
-        self.page.get_by_label("Duplicate: walk.png").click()
+        expect(self.page.get_by_role("img", name="walk.png: duplicate")).to_be_visible()
+        expect(link).to_be_visible()
         expect(link).to_have_attribute("href", duplicate["current_url"])
 
     def test_start_and_verification_retry_automatically_without_resending_the_photo(self):

@@ -673,8 +673,7 @@ label.text-button {
   display: none;
 }
 .remove,
-.photo-status,
-.file-row summary {
+.photo-status {
   position: absolute;
   top: 5px;
   right: 5px;
@@ -684,8 +683,6 @@ label.text-button {
   border-radius: 50%;
   background: #172332cc;
   color: white;
-  font-size: 1rem;
-  font-weight: 800;
   width: 28px;
   height: 28px;
   padding: 0;
@@ -698,21 +695,16 @@ label.text-button {
 .photo-status {
   pointer-events: none;
 }
-.photo-status.uploaded {
+.photo-status[data-state="uploaded"] {
   background: #176b48;
 }
-.file-row summary {
-  cursor: pointer;
+.photo-status[data-state="failed"] {
   background: #ad2525;
 }
-.file-row summary::-webkit-details-marker {
-  display: none;
-}
-.file-row summary.duplicate {
+.photo-status[data-state="duplicate"] {
   background: var(--link);
 }
-.remove:focus-visible,
-.file-row summary:focus-visible {
+.remove:focus-visible {
   outline-offset: -3px;
   outline-color: white;
 }

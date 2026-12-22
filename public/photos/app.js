@@ -114,7 +114,7 @@ function addRow(entry) {
   const row = $("photo-row").content.firstElementChild.cloneNode(true);
   entry.row = row;
   entry.status = row.querySelector(".photo-status");
-  entry.details = row.querySelector("details");
+  entry.detail = row.querySelector("small");
   row.querySelector(".thumb").textContent = entry.file.name.split(".").pop().toUpperCase();
   row.title = entry.file.name;
   row.querySelector("strong").textContent = entry.file.name;
@@ -249,27 +249,19 @@ $("upload").onclick = async () => {
   }
 };
 
-function showDetails(entry, label, message) {
-  entry.status.hidden = true;
-  const { details } = entry;
-  details.hidden = false;
-  const summary = details.querySelector("summary");
-  summary.ariaLabel = summary.title = label + ": " + entry.file.name;
-  summary.classList.toggle("duplicate", !!entry.outcome);
-  summary.textContent = entry.outcome ? "⧉" : "!";
-  details.querySelector("small").replaceChildren(message);
-}
+const statusIcons = {
+  uploading: "M4 9h.1 M9 9h.1 M14 9h.1",
+  uploaded: "M3 9l4 4 8-8",
+  duplicate: "M7 7h8v8H7z M11 4V3H3v8h1",
+  failed: "M9 3v7 M9 14h.1",
+};
 
-function duplicateStatus(result) {
-  if (!result.current_album) return "Already in this album";
-  const status = document.createElement("span");
-  const link = document.createElement("a");
-  link.textContent = result.current_album;
-  link.href = result.current_url;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  status.append("Already in ", link);
-  return status;
+function showStatus(entry, state) {
+  const { status } = entry;
+  status.hidden = false;
+  status.dataset.state = state;
+  status.ariaLabel = entry.file.name + ": " + state;
+  status.querySelector("path").setAttribute("d", statusIcons[state]);
 }
 
 async function prepareBatch() {
@@ -326,22 +318,16 @@ async function uploadBatch() {
   await uploadQueue(files, async (entry, index) => {
     if (entry.outcome) return;
     try {
-      entry.details.open = false;
-      entry.details.hidden = true;
-      entry.status.hidden = false;
-      entry.status.textContent = "…";
-      entry.status.ariaLabel = "Uploading " + entry.file.name;
+      entry.detail.replaceChildren();
+      showStatus(entry, "uploading");
       const result = await uploadPhoto(entry, index, requestUpload);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
-      if (result.duplicate) showDetails(entry, "Duplicate", duplicateStatus(result));
-      else {
-        entry.status.classList.add("uploaded");
-        entry.status.textContent = "✓";
-        entry.status.ariaLabel = "Uploaded " + entry.file.name;
-      }
+      showStatus(entry, entry.outcome);
+      if (result.current_album) entry.duplicateAlbum = result;
     } catch (error) {
-      showDetails(entry, "Failed", error.message);
+      showStatus(entry, "failed");
+      entry.detail.textContent = error.message;
     }
     updateProgress();
   });
@@ -380,9 +366,14 @@ async function uploadPhoto(entry, index, requestUpload) {
 }
 
 function uploadSummary() {
+  const albums = new Map();
   const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
   for (const entry of files) {
     counts[entry.outcome || "failed"]++;
+    if (entry.duplicateAlbum) {
+      const { current_url, current_album } = entry.duplicateAlbum;
+      albums.set(current_url, current_album);
+    }
     if (entry.outcome === "uploaded") removeRow(entry);
   }
   const { uploaded, duplicate, failed } = counts;
@@ -391,6 +382,16 @@ function uploadSummary() {
   if (duplicate) messages.push(`${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped.`);
   if (failed) messages.push(`${failed} failed.`);
   feedback(messages.join(" "), !!failed);
+  let separator = " Already in ";
+  for (const [url, name] of albums) {
+    const link = document.createElement("a");
+    link.textContent = name;
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    $("feedback").append(separator, link);
+    separator = ", ";
+  }
 }
 
 $("sign-out").onclick = async () => {
