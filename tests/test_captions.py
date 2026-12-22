@@ -14,9 +14,15 @@ class CaptionLanguageTests(unittest.TestCase):
     def test_short_british_filename_labels(self):
         for text, expected in [
             ("Playing soccer outdoors.", "playing-football-outdoors"),
+            ("Colorful tents", "colourful-tents"),
+            ("Mixing paint colors", "mixing-paint-colours"),
+            ("Kid climbing", "young-person-climbing"),
             ("Young girl canoeing", "young-person-canoeing"),
             ("Boys and girls hiking", "young-people-hiking"),
             ("Children building stick shelters", "young-people-building-stick-shelters"),
+            ("Young boys and young girls", None),
+            ("Young boy", None),
+            ("Children", None),
             ("../Trees / & tents", None),
             ("Sixty people hiking", None),
             ("Twenty-one walkers", None),

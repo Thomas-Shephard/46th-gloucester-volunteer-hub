@@ -17,10 +17,6 @@ ACTIVITY_PROMPT = (
 REPLACEMENTS = {
     "soccer": "football",
     "gray": "grey",
-    "color": "colour",
-    "colors": "colours",
-    "colorful": "colourful",
-    "colored": "coloured",
     "center": "centre",
     "flashlight": "torch",
 }
@@ -45,9 +41,12 @@ def filename_label(text: str) -> str | None:
         "young people",
         text,
     )
-    text = re.sub(r"\b(?:young |little )?(?:child|boy|girl)\b", "young person", text)
+    text = re.sub(r"\b(?:young |little )?(?:child|kid|boy|girl)\b", "young person", text)
+    text = re.sub(r"\bcolor(s|ful|ed|ing)?\b", r"colour\1", text)
     words = text.split()
     if not 2 <= len(words) <= 5 or EXCLUDED.intersection(words):
+        return None
+    if set(words) <= {"young", "person", "people", "and"}:
         return None
     label = "-".join(REPLACEMENTS.get(word, word) for word in words)
     return label if len(label) <= 80 else None
