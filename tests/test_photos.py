@@ -889,17 +889,10 @@ class PhotoTests(BrowserTestCase):
         self.page.evaluate("resumePreview()")
         expect(self.page.get_by_role("button", name="Enlarge other.png")).to_be_visible()
 
-    def test_duplicate_in_another_album_is_skipped(self):
-        duplicate = {
-            **VERIFIED,
-            "duplicate": True,
-            "current_album": "Walk",
-            "current_url": "https://drive.google.com/drive/folders/walk",
-        }
-
+    def test_mixed_batch_marks_the_duplicate_and_links_to_the_selected_album(self):
         def start(route):
             if route.request.post_data_json["index"] == 0:
-                route.fulfill(json=duplicate)
+                route.fulfill(json={**VERIFIED, "duplicate": True})
             else:
                 route.fulfill(json=SESSION)
 
@@ -910,14 +903,12 @@ class PhotoTests(BrowserTestCase):
         other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
         self.page.locator("#files").set_input_files([PHOTO, other])
         self.upload.click()
-        expect(self.feedback).to_contain_text("1 photo uploaded. 1 duplicate skipped.")
+        expect(self.feedback).to_have_text("1 photo uploaded. 1 duplicate skipped.")
         expect(self.page.get_by_role("heading", name="Upload complete", exact=True)).to_be_visible()
         expect(self.page.get_by_role("progressbar")).to_be_hidden()
         expect(self.upload).to_be_hidden()
-        link = self.page.get_by_role("link", name="Walk")
         expect(self.page.get_by_role("img", name="walk.png: duplicate")).to_be_visible()
-        expect(link).to_be_visible()
-        expect(link).to_have_attribute("href", duplicate["current_url"])
+        expect(self.page.get_by_role("link", name="Open in Drive")).to_have_attribute("href", FOLDER_URL)
 
     def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
         transfers = []

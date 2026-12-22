@@ -324,7 +324,6 @@ async function uploadBatch() {
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
       showStatus(entry, entry.outcome);
-      if (result.current_album) entry.duplicateAlbum = result;
     } catch (error) {
       showStatus(entry, "failed");
       entry.detail.textContent = error.message;
@@ -366,14 +365,9 @@ async function uploadPhoto(entry, index, requestUpload) {
 }
 
 function uploadSummary() {
-  const albums = new Map();
   const counts = { uploaded: 0, duplicate: repeatedPhotos, failed: 0 };
   for (const entry of files) {
     counts[entry.outcome || "failed"]++;
-    if (entry.duplicateAlbum) {
-      const { current_url, current_album } = entry.duplicateAlbum;
-      albums.set(current_url, current_album);
-    }
     if (entry.outcome === "uploaded") removeRow(entry);
   }
   const { uploaded, duplicate, failed } = counts;
@@ -382,16 +376,6 @@ function uploadSummary() {
   if (duplicate) messages.push(`${duplicate} duplicate${duplicate === 1 ? "" : "s"} skipped.`);
   if (failed) messages.push(`${failed} failed.`);
   feedback(messages.join(" "), !!failed);
-  let separator = " Already in ";
-  for (const [url, name] of albums) {
-    const link = document.createElement("a");
-    link.textContent = name;
-    link.href = url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    $("feedback").append(separator, link);
-    separator = ", ";
-  }
 }
 
 $("sign-out").onclick = async () => {
