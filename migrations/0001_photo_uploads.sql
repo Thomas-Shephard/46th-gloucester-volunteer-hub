@@ -72,6 +72,8 @@ CREATE TABLE upload_attempts (
 ) STRICT;
 
 CREATE INDEX attempts_by_file ON upload_attempts (root_id, file_id);
+CREATE INDEX attempts_by_hash ON upload_attempts (root_id, sha256);
+CREATE INDEX attempts_by_original ON upload_attempts (root_id, original_sha256) WHERE original_sha256 IS NOT NULL;
 
 CREATE TABLE caption_jobs (
     root_id TEXT NOT NULL,

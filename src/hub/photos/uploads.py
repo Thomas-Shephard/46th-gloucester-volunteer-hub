@@ -83,9 +83,9 @@ async def find_or_reserve_photo(request, album, digest, size, owner, original=No
     root_id = album["root"]
     row = await upload_index.find_photo(request, root_id, digest, original)
     if row:
-        if await verify_indexed_photo(request, album, row, digest, size):
+        file_id = await resolve_indexed_photo(request, album, row, digest, size, original)
+        if file_id is None:
             return None
-        file_id = row["file_id"]
     else:
         file_id = await drive.new_id(request)
 
@@ -95,7 +95,7 @@ async def find_or_reserve_photo(request, album, digest, size, owner, original=No
     return reserved
 
 
-async def verify_indexed_photo(request, album, row, digest, size) -> bool:
+async def resolve_indexed_photo(request, album, row, digest, size, original) -> str | None:
     pending = row["reservation_owner"] is not None
     try:
         file = await drive.request_json(
@@ -104,7 +104,7 @@ async def verify_indexed_photo(request, album, row, digest, size) -> bool:
         )
     except HTTPException as exc:
         if pending and exc.status_code == 409:
-            return False
+            return row["file_id"]
         raise
 
     checksum = file.get("sha256Checksum")
@@ -130,10 +130,12 @@ async def verify_indexed_photo(request, album, row, digest, size) -> bool:
         await drive.verify_folder(request, parent)
     if pending:
         token = file.get("appProperties", {}).get("uploadToken")
-        await upload_index.confirm_upload(
+        uploaded_original = await upload_index.confirm_upload(
             request, album["root"], checksum, file["id"], token, int(file["size"]), parent
         )
-    return True
+        if {checksum, uploaded_original}.isdisjoint({digest, original or digest}):
+            return await drive.new_id(request)
+    return None
 
 
 def upload_name(album, index, caption):
