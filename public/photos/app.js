@@ -16,11 +16,9 @@ async function start() {
       return;
     }
     const picker = createPicker(config);
-    $("loading").hidden = true;
+    await picker.open(current.searchParams);
     $("workspace").hidden = false;
-    await picker.open();
   } catch {
-    $("workspace").hidden = true;
     $("startup-error").hidden = false;
   } finally {
     $("loading").hidden = true;

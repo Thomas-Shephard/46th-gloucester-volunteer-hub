@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from browser import BrowserTestCase
 from playwright.sync_api import expect
@@ -10,6 +11,10 @@ EVENT = {
     "endsAt": "2024-07-03T12:00:00Z",
     "sections": ["Cubs"],
 }
+EVENT_LINK = "/photos/?event=a%26b&year=2024"
+ALBUM = {"name": "Picnic", "sections": ["Cubs"], "year": 1996, "date": None}
+ALBUM_ID = "a" * 32
+ALBUM_LINK = "/photos/?album=" + ALBUM_ID
 SAVED = {"existing": "first", "title": "Walk", "startsAt": "2024-06-01T00:00:00Z", "sections": []}
 REFRESHED = {**SAVED, "existing": "second", "title": "Hill walk"}
 
@@ -31,6 +36,19 @@ class PhotoTests(BrowserTestCase):
     def open_new_event(self):
         self.page.goto("/photos/")
         self.page.get_by_role("radio", name="New event").check()
+
+    def test_shared_links_survive_login_and_renewal(self):
+        self.page.route("**/api/auth/login?*", lambda r: r.fulfill(body="Login"))
+        for target in ("/photos/", EVENT_LINK, ALBUM_LINK):
+            for renew in (False, True):
+                with self.subTest(target=target, renew=renew):
+                    self.config.update(user=None, requires_reauthentication=renew)
+                    self.page.goto(target, wait_until="commit")
+                    self.page.wait_for_url("**/api/auth/login?**")
+                    expected = {"return_to": [target]}
+                    if renew:
+                        expected["renew"] = ["true"]
+                    self.assertEqual(parse_qs(urlsplit(self.page.url).query), expected)
 
     def test_startup_retry_reopens_the_picker(self):
         self.page.route("/api/config", lambda route: route.fulfill(status=503), times=1)
@@ -62,6 +80,176 @@ class PhotoTests(BrowserTestCase):
         expect(button).to_be_enabled()
         button.click()
         expect(self.page).to_have_url("https://hub.test/")
+
+    def test_shared_event_opens_the_summary_and_shares_the_same_link(self):
+        other = {**EVENT, "id": "walk", "title": "Walk"}
+        self.page.route("**/api/events?year=2024", lambda r: r.fulfill(json={"events": [other, EVENT]}))
+        self.page.add_init_script("navigator.share = async ({url}) => window.shared = url")
+        self.page.goto(EVENT_LINK + "&from=home#upload-heading")
+        expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        share.click()
+        self.assertEqual(self.page.evaluate("window.shared"), "https://hub.test" + EVENT_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page).to_have_url("https://hub.test/photos/?from=home#upload-heading")
+        expect(share).to_be_hidden()
+        expect(self.page.get_by_role("spinbutton", name="Year")).to_have_value("2024")
+
+    def test_share_copies_the_link_when_native_sharing_is_unavailable(self):
+        self.page.add_init_script("""
+            navigator.share = undefined;
+            navigator.clipboard.writeText = async url => window.copied = url;
+        """)
+        self.page.clock.install(time="2024-08-01T12:00:00Z")
+        self.page.goto("/photos/")
+        self.page.get_by_role("button", name="Camp").click()
+        self.page.get_by_role("button", name="Share", exact=True).click()
+        expect(self.page.locator("#link-status")).to_have_text("Link copied")
+        self.assertEqual(self.page.evaluate("window.copied"), "https://hub.test" + EVENT_LINK)
+
+    def test_share_offers_manual_copy_when_sharing_and_clipboard_access_fail(self):
+        self.page.add_init_script("""
+            const denied = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+            navigator.share = denied;
+            navigator.clipboard.writeText = denied;
+            window.prompt = (_, url) => window.prompted = url;
+        """)
+        self.page.goto(EVENT_LINK + "&from=home")
+        self.page.get_by_role("button", name="Share", exact=True).click()
+        self.assertEqual(self.page.evaluate("window.prompted"), "https://hub.test" + EVENT_LINK)
+
+    def test_cancelling_share_leaves_the_clipboard_untouched_and_allows_retry(self):
+        self.page.add_init_script("""
+            window.attempts = [];
+            navigator.share = async ({url}) => {
+                attempts.push(url);
+                if (attempts.length === 1) throw new DOMException("Cancelled", "AbortError");
+            };
+            navigator.clipboard.writeText = async () => attempts.push("clipboard");
+            window.prompt = () => attempts.push("prompt");
+        """)
+        self.page.goto(EVENT_LINK)
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        url = "https://hub.test" + EVENT_LINK
+        share.click()
+        expect(share).to_be_enabled()
+        expect(self.page.locator("#link-status")).to_be_empty()
+        self.assertEqual(self.page.evaluate("window.attempts"), [url])
+        share.click()
+        self.assertEqual(self.page.evaluate("window.attempts"), [url, url])
+
+    def test_unavailable_event_link_allows_another_choice(self):
+        self.page.goto("/photos/?event=missing&year=2024")
+        expect(self.page.locator("#notice")).to_contain_text("Choose another event")
+        self.page.get_by_role("button", name="Camp").click()
+        expect(self.page.locator("#notice")).to_be_empty()
+        expect(self.page).to_have_url("https://hub.test/photos/")
+
+    def test_replacing_an_event_clears_the_failed_link(self):
+        self.page.route("**/api/events?year=2024", lambda r: r.fulfill(status=503), times=1)
+        walk = {**EVENT, "id": "walk", "title": "Walk", "startsAt": "2025-05-01T10:00:00Z", "endsAt": None}
+        self.page.route("**/api/events?year=2025", lambda r: r.fulfill(json={"events": [walk]}))
+        self.page.goto(EVENT_LINK)
+        expect(self.page.locator("#events-status")).to_have_role("alert")
+        expect(self.page).to_have_url("https://hub.test" + EVENT_LINK)
+        year = self.page.get_by_role("spinbutton", name="Year")
+        year.fill("2025")
+        year.press("Tab")
+        self.page.get_by_role("button", name="Walk").click()
+        expect(self.page.get_by_role("heading", name="Walk")).to_be_visible()
+        expect(self.page).to_have_url("https://hub.test/photos/")
+        self.page.reload()
+        expect(year).to_be_visible()
+
+    def test_invalid_album_link_allows_a_new_event_while_events_load(self):
+        delayed = []
+        self.page.route("**/api/events?*", delayed.append)
+        with self.page.expect_request("**/api/events?*"):
+            self.page.goto("/photos/?album=invalid")
+        expect(self.page.get_by_role("alert").filter(has_text="Ask for a new link")).to_be_visible()
+        self.page.get_by_role("radio", name="New event").check()
+        name = self.page.get_by_label("Event name", exact=True)
+        name.fill("Camp")
+        delayed[0].fulfill(json={"events": [EVENT]})
+        expect(self.page.locator("#events-status")).to_be_empty()
+        expect(name).to_be_visible()
+        expect(name).to_have_value("Camp")
+
+    def test_sharing_a_new_album_keeps_its_details_out_of_the_url(self):
+        self.page.route("/api/album-links", lambda r: r.fulfill(json={"id": ALBUM_ID}))
+        self.page.add_init_script("navigator.share = async ({url}) => window.shared = url")
+        self.open_new_event()
+        self.page.get_by_label("Event name", exact=True).fill("Picnic")
+        self.page.get_by_label("I only know the year").check()
+        self.page.get_by_role("combobox", name="Year").select_option("1996")
+        self.page.get_by_label("Cubs", exact=True).check()
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        self.page.get_by_role("button", name="Confirm event").click()
+        expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
+        self.page.keyboard.press("Tab")
+        expect(share).to_be_focused()
+        with self.page.expect_request("/api/album-links") as request:
+            self.page.keyboard.press("Enter")
+        self.assertEqual(request.value.post_data_json, ALBUM)
+        self.page.wait_for_function("window.shared")
+        self.assertEqual(self.page.evaluate("window.shared"), "https://hub.test" + ALBUM_LINK)
+
+    def test_shared_album_restores_an_editable_draft(self):
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
+        self.page.goto(ALBUM_LINK)
+        expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page.get_by_role("combobox", name="Year")).to_have_value("1996")
+        expect(self.page.get_by_label("Cubs", exact=True)).to_be_checked()
+        expect(self.page.get_by_label("Event name", exact=True)).to_have_value("Picnic")
+        expect(self.page).to_have_url("https://hub.test/photos/")
+        self.page.reload()
+        expect(self.page.get_by_role("radio", name="New event")).to_be_visible()
+
+    def test_editing_a_shared_album_preserves_its_start_date(self):
+        album = {**ALBUM, "date": "1996-06-23"}
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=album))
+        self.page.goto(ALBUM_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        date = self.page.get_by_label("Start date")
+        expect(date).to_be_visible()
+        expect(date).to_have_value(album["date"])
+
+    def test_changing_events_discards_a_pending_album_share(self):
+        delayed = []
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
+        self.page.route("/api/album-links", delayed.append)
+        self.page.add_init_script("""
+            window.shared = [];
+            navigator.share = async ({url}) => shared.push(url);
+            navigator.clipboard.writeText = async url => shared.push(url);
+            window.prompt = (_, url) => shared.push(url);
+        """)
+        self.page.goto(ALBUM_LINK)
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        with self.page.expect_request("/api/album-links"):
+            share.click()
+        self.page.get_by_role("button", name="Change").click()
+        self.page.get_by_role("radio", name="Existing event").check()
+        self.page.get_by_role("button", name="Camp").click()
+        expect(share).to_be_disabled()
+        share.press("Enter")
+        delayed[0].fulfill(json={"id": ALBUM_ID})
+        expect(share).to_be_enabled()
+        self.assertEqual(self.page.evaluate("window.shared"), [])
+
+    def test_failed_share_keeps_focus_and_shows_the_validation_message(self):
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
+        error = {"detail": [{"type": "value_error", "msg": "Value error, Invalid date"}]}
+        self.page.route("/api/album-links", lambda r: r.fulfill(status=422, json=error))
+        self.page.goto(ALBUM_LINK)
+        share = self.page.get_by_role("button", name="Share", exact=True)
+        share.press("Enter")
+        alert = self.page.get_by_role("alert").filter(has_text="Invalid date")
+        expect(alert).to_be_visible()
+        expect(alert).to_have_text("Invalid date")
+        expect(share).to_be_focused()
+        expect(share).to_be_enabled()
 
     def test_changing_year_loads_events_for_the_selected_year(self):
         self.page.clock.install(time="2025-01-01T12:00:00Z")
@@ -116,7 +304,8 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#events-status")).to_contain_text("No events")
         month.select_option("06")
         self.page.get_by_role("button", name="Hill walk").click()
-        expect(self.page.locator("#destination-title")).to_have_text("Hill walk")
+        expect(self.page.get_by_role("heading", name="Hill walk")).to_be_visible()
+        expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_hidden()
         expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
 
     def test_html_event_responses_show_retry_guidance(self):
