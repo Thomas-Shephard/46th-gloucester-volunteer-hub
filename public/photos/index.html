@@ -94,6 +94,7 @@
       <section id="add-photos" aria-labelledby="photos-heading" hidden>
         <div class="file-heading">
           <h2 id="photos-heading">Add photos</h2>
+          <strong id="upload-percent" aria-hidden="true"></strong>
           <label id="dropzone" class="dropzone">
             <input id="files" type="file" accept=".jpg,.jpeg,.png,.heic,.heif" multiple>
             <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -103,9 +104,9 @@
         </div>
         <div id="uploads-disabled" role="alert" hidden>Photo uploads are unavailable. Contact a group admin.</div>
         <div id="overall-progress" hidden>
-          <label id="progress-label" for="progress-bar">Upload progress</label>
-          <progress id="progress-bar" max="100" value="0"></progress>
-          <p id="upload-guidance" class="muted">Keep this page open until the upload finishes.</p>
+          <progress id="progress-bar" max="100" value="0" aria-labelledby="photos-heading" aria-describedby="progress-label"></progress>
+          <span id="progress-label"></span>
+          <span id="upload-guidance" class="muted">Keep this page open.</span>
         </div>
         <div id="feedback" role="status"></div>
         <div id="file-list" class="file-list"></div>

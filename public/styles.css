@@ -746,19 +746,43 @@ label.text-button {
   margin-top: 4px;
   color: var(--muted);
 }
-#overall-progress {
-  margin: 8px 0 16px;
+#upload-percent {
+  color: var(--link);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
 }
-#upload-guidance {
-  margin: 0;
+#overall-progress {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 16px;
   font-size: 0.875rem;
 }
 #progress-bar {
+  appearance: none;
   width: 100%;
-  height: 8px;
-  display: block;
-  margin: 8px 0;
-  accent-color: var(--link);
+  height: 10px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--selected);
+}
+#progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+#progress-bar::-webkit-progress-value {
+  background: var(--link);
+  border-radius: 8px;
+}
+#progress-bar::-moz-progress-bar {
+  background: var(--link);
+  border-radius: 8px;
+}
+@media (forced-colors: active) {
+  #progress-bar {
+    appearance: auto;
+  }
 }
 @media (max-width: 480px) {
   main {

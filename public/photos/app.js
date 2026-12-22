@@ -45,7 +45,8 @@ function updateProgress() {
   if (!uploading) return;
   const { percent, done } = batchProgress(files);
   $("progress-bar").value = percent;
-  $("progress-label").textContent = `${percent}% · ${done} of ${files.length} complete`;
+  $("upload-percent").textContent = percent + "%";
+  $("progress-label").textContent = `${done} of ${files.length} complete`;
 }
 
 function updateControls() {
@@ -62,6 +63,7 @@ function updateControls() {
   else heading.textContent = files.length ? "Selected photos" : "Add photos";
 
   $("overall-progress").hidden = !uploading;
+  $("upload-percent").hidden = !uploading;
   $("clear").hidden = !files.length || uploading;
   $("choose-label").textContent = files.length ? "Add more" : "Choose photos";
   $("dropzone").className = files.length ? "text-button" : "dropzone";
