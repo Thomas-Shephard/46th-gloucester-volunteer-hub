@@ -91,10 +91,6 @@ export function createPicker(config) {
 
   function selectDestination(choice) {
     selected = choice;
-    if (choice && $("notice").textContent) {
-      clearSharedLink();
-      $("notice").textContent = "";
-    }
     share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
     linkStatus.textContent = "";
     const start = Date.parse(choice?.startsAt);
@@ -102,8 +98,14 @@ export function createPicker(config) {
       start > Date.now() ? `You can upload photos from ${startFormat.format(start)}.` : "";
   }
 
-  function showSummary(choice, request) {
+  function chooseDestination(choice, request) {
     if (choice.existing && Date.now() >= request.refreshAt) return showChooser();
+    clearSharedLink();
+    $("notice").textContent = "";
+    showSummary(choice);
+  }
+
+  function showSummary(choice) {
     touched.clear();
     selectDestination(choice);
     $("destination-summary").hidden = false;
@@ -201,7 +203,7 @@ export function createPicker(config) {
       const button = eventRow(event, start);
       button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
-      button.onclick = () => showSummary({ ...event, year }, eventRequest);
+      button.onclick = () => chooseDestination({ ...event, year }, eventRequest);
       list.append(button);
     }
     filterEvents();
@@ -308,7 +310,7 @@ export function createPicker(config) {
 
   confirmEvent.onclick = () => {
     const draft = readAlbum();
-    if (draft) showSummary(draft);
+    if (draft) chooseDestination(draft);
   };
 
   async function findMatches(query) {
@@ -342,7 +344,7 @@ export function createPicker(config) {
       const shared = match.sections.some((name) => name === "Whole Group" || sections.includes(name));
       if (!wholeGroup && match.sections.length && !shared) continue;
       const button = eventRow(match, match.startsAt ? new Date(match.startsAt) : null);
-      button.onclick = () => showSummary(match, lookup);
+      button.onclick = () => chooseDestination(match, lookup);
       matchingEvents.append(button);
     }
     panel.hidden = !matchingEvents.childElementCount;

@@ -106,6 +106,21 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#notice")).to_be_empty()
         expect(self.page).to_have_url("https://hub.test/photos/")
 
+    def test_reload_does_not_reopen_a_replaced_event_after_a_temporary_failure(self):
+        self.page.route("**/api/events?year=2024", lambda r: r.fulfill(status=503), times=1)
+        walk = {**EVENT, "id": "walk", "title": "Walk", "startsAt": "2025-05-01T10:00:00Z", "endsAt": None}
+        self.page.route("**/api/events?year=2025", lambda r: r.fulfill(json={"events": [walk]}))
+        self.page.goto(EVENT_LINK)
+        expect(self.page.locator("#events-status")).to_have_role("alert")
+        expect(self.page).to_have_url("https://hub.test" + EVENT_LINK)
+        year = self.page.get_by_role("spinbutton", name="Year")
+        year.fill("2025")
+        year.press("Tab")
+        self.page.get_by_role("button", name="Walk").click()
+        expect(self.page).to_have_url("https://hub.test/photos/")
+        self.page.reload()
+        expect(year).to_be_visible()
+
     def test_invalid_album_link_allows_a_new_event_while_events_load(self):
         delayed = []
         self.page.route("**/api/events?*", delayed.append)
