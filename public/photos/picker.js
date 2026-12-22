@@ -52,15 +52,7 @@ export function createPicker(config) {
     const eventId = params.get("event");
     if (albumId !== null) {
       try {
-        if (!/^[a-f0-9]{32}$/.test(albumId)) throw new Error("This album link isn't valid. Ask for a new link.");
-        const album = await api("/api/album-links/" + albumId);
-        $("choose-new").checked = true;
-        albumName.value = album.name;
-        for (const input of sectionsField.elements) input.checked = album.sections.includes(input.value);
-        albumYear.value = album.year;
-        albumDate.value = album.date || "";
-        yearOnly.checked = !album.date;
-        showSummary({ album, title: album.name });
+        await restoreAlbum(albumId);
         return;
       } catch (error) {
         $("notice").textContent = error.message;
@@ -73,6 +65,18 @@ export function createPicker(config) {
       eventYear.value = eventYear.max;
     }
     showMode();
+  }
+
+  async function restoreAlbum(albumId) {
+    if (!/^[a-f0-9]{32}$/.test(albumId)) throw new Error("This album link isn't valid. Ask for a new link.");
+    const album = await api("/api/album-links/" + albumId);
+    $("choose-new").checked = true;
+    albumName.value = album.name;
+    for (const input of sectionsField.elements) input.checked = album.sections.includes(input.value);
+    albumYear.value = album.year;
+    albumDate.value = album.date || "";
+    yearOnly.checked = !album.date;
+    showSummary({ album, title: album.name });
   }
 
   function showMode() {
@@ -123,7 +127,14 @@ export function createPicker(config) {
     field.focus();
   }
 
-  change.onclick = showChooser;
+  change.onclick = () => {
+    const url = new URL(location.href);
+    if (url.searchParams.has("event") || url.searchParams.has("album")) {
+      for (const key of ["event", "year", "album"]) url.searchParams.delete(key);
+      history.replaceState(history.state, "", url);
+    }
+    showChooser();
+  };
 
   let eventRequest;
   async function loadEvents(linkedId) {

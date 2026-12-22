@@ -79,12 +79,13 @@ class PhotoTests(BrowserTestCase):
 
     def test_shared_event_opens_the_summary_and_shares_the_same_link(self):
         self.page.add_init_script("navigator.share = async ({url}) => window.shared = url")
-        self.page.goto(EVENT_LINK)
+        self.page.goto(EVENT_LINK + "&from=home#upload-heading")
         expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
         share = self.page.get_by_role("button", name="Share", exact=True)
         share.click()
         self.assertEqual(self.page.evaluate("window.shared"), "https://hub.test" + EVENT_LINK)
         self.page.get_by_role("button", name="Change").click()
+        expect(self.page).to_have_url("https://hub.test/photos/?from=home#upload-heading")
         expect(share).to_be_hidden()
         expect(self.page.get_by_role("spinbutton", name="Year")).to_have_value("2024")
 
@@ -147,6 +148,9 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("combobox", name="Year")).to_have_value("1996")
         expect(self.page.get_by_label("Cubs", exact=True)).to_be_checked()
         expect(self.page.get_by_label("Event name", exact=True)).to_have_value("Picnic")
+        expect(self.page).to_have_url("https://hub.test/photos/")
+        self.page.reload()
+        expect(self.page.get_by_role("radio", name="New event")).to_be_visible()
 
     def test_failed_share_keeps_focus_and_shows_the_validation_message(self):
         link_id = "a" * 32
