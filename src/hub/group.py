@@ -39,6 +39,7 @@ def volunteer_links(
     directory = {
         group.name: [
             ("Scoutworks", "https://my.scoutworks.app/", "scoutworks"),
+            ("Upload photos", PHOTO_UPLOAD_PATH, "upload"),
             ("Photo archive", archive_url, "photos"),
         ],
         "Safety and safeguarding": [

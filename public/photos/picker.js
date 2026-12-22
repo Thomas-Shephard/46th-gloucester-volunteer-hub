@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 // Drive album tickets last an hour. Leave time to start the upload.
 const REFRESH_AFTER = 55 * 60 * 1000;
 
-export function createPicker(config) {
+export function createPicker(config, onChange) {
   let selected = null;
   const eventYear = $("event-year");
   const status = $("events-status");
@@ -89,13 +89,22 @@ export function createPicker(config) {
     return loadEvents();
   }
 
+  let startTimer;
+  let startsAt;
   function selectDestination(choice) {
     selected = choice;
     share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
     linkStatus.textContent = "";
-    const start = Date.parse(choice?.startsAt);
-    $("event-warning").textContent =
-      start > Date.now() ? `You can upload photos from ${startFormat.format(start)}.` : "";
+    startsAt = Date.parse(choice?.startsAt);
+    clearTimeout(startTimer);
+    function updateStart() {
+      const remaining = startsAt - Date.now();
+      $("event-warning").textContent =
+        remaining > 0 ? `You can upload photos from ${startFormat.format(startsAt)}.` : "";
+      if (remaining > 0) startTimer = setTimeout(updateStart, Math.min(remaining, 86400000));
+      onChange();
+    }
+    updateStart();
   }
 
   function chooseDestination(choice, request) {
@@ -396,6 +405,7 @@ export function createPicker(config) {
 
   return {
     open,
+    get future() { return startsAt > Date.now(); },
     get selected() { return selected; },
   };
 }

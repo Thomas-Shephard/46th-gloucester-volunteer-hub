@@ -38,6 +38,10 @@ def read_ticket(request, ticket, purpose):
         or data.get("sub") != user.sub
         or data.get("root") != binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     ):
+        if purpose == "album_match":
+            raise HTTPException(
+                403, "Album selection is no longer valid. Select 'Change' and choose the event again."
+            )
         raise HTTPException(403, "Upload session expired or belongs to another user. Start a new batch.")
     return config, data
 

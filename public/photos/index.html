@@ -90,6 +90,28 @@
         <div id="link-status" role="status"></div>
         <div id="event-warning" role="alert"></div>
       </section>
+      <section aria-labelledby="photos-heading">
+        <h2 id="photos-heading">Add photos</h2>
+        <div id="uploads-disabled" role="alert" hidden>Photo uploads are unavailable. Contact a group admin.</div>
+        <label id="dropzone" class="dropzone">
+          <input id="files" type="file" accept=".jpg,.jpeg,.png,.heic,.heif" multiple aria-label="Choose photos">
+          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <span><strong>Choose photos</strong> <span class="drop-hint">or drop them here</span></span>
+        </label>
+        <div id="file-heading" class="file-heading" hidden><p id="file-count"></p><button type="button" id="clear" class="text-button">Clear selection</button></div>
+        <div id="overall-progress" hidden>
+          <p id="upload-guidance" class="muted" hidden>Keep this page open until your photos finish uploading.</p>
+          <label id="progress-label" for="progress-bar">Upload progress</label>
+          <progress id="progress-bar" max="100" value="0" aria-describedby="progress-label"></progress>
+        </div>
+        <div id="file-list" class="file-list"></div>
+        <div id="feedback" role="status"></div>
+        <div class="actions"><button id="upload" class="primary" type="button" hidden disabled>Upload photos</button><a id="album-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open album in Drive</a></div>
+        <dialog id="photo-viewer" aria-label="Photo preview">
+          <form method="dialog"><button class="secondary" autofocus>Close</button></form>
+          <img id="full-photo" alt="">
+        </dialog>
+      </section>
     </div>
   </main>
   <template id="event-row">
@@ -97,6 +119,16 @@
       <span class="event-date"><span></span><small></small></span>
       <span class="event-info"><strong></strong><small></small></span>
     </button>
+  </template>
+  <template id="photo-row">
+    <div class="file-row">
+      <span class="thumb"></span>
+      <div><strong></strong><small></small></div>
+      <button class="remove" type="button">×</button>
+    </div>
+  </template>
+  <template id="photo-preview">
+    <button class="preview" type="button"><img class="thumb" alt="" loading="lazy"></button>
   </template>
 </body>
 </html>

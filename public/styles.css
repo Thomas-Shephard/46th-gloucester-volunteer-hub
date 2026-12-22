@@ -23,7 +23,8 @@
 }
 
 #login-description:empty,
-.events:empty {
+.events:empty,
+.file-row small:empty {
   display: none;
 }
 
@@ -64,7 +65,8 @@ button[aria-disabled="true"] {
   color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
-:focus-visible {
+:focus-visible,
+.dropzone:has(:focus-visible) {
   outline: var(--focus);
   outline-offset: 3px;
 }
@@ -222,7 +224,8 @@ h2 {
 }
 
 .page-links,
-#destination-summary {
+#destination-summary,
+.file-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -327,6 +330,7 @@ h2 {
 }
 label,
 legend,
+.file-heading,
 .text-button,
 #link-status {
   font-size: 0.8125rem;
@@ -550,11 +554,189 @@ input[type="checkbox"] {
 small {
   color: var(--muted);
 }
+
+/* Photo selection */
+.dropzone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 12px;
+  border: 2px dashed #a3bac9;
+  border-radius: 10px;
+  background: #f8fbfd;
+  text-align: center;
+}
+.dropzone strong,
+.dropzone svg {
+  color: var(--link);
+}
+.dropzone:hover,
+.dropzone.dragging {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.dropzone input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .drop-hint {
+    display: none;
+  }
+}
+.primary,
+.secondary {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 700;
+}
+.primary {
+  background: var(--link);
+  color: white;
+}
+.secondary {
+  background: white;
+  color: var(--link);
+}
 .text-button {
   color: var(--accent);
   text-decoration: underline;
 }
 
+/* Selected photos */
+.file-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 65svh;
+  overflow-y: auto;
+}
+.file-row {
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #e8eef2;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+}
+.file-row small {
+  margin-top: 4px;
+}
+.file-row small,
+.file-row strong {
+  display: block;
+  font-size: 0.75rem;
+}
+.file-row:has(img):not(.attention) strong {
+  display: none;
+}
+.file-row.attention {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 12px;
+  order: -1;
+}
+.attention small {
+  color: #8c2821;
+}
+.remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border: none;
+  border-radius: 50%;
+  background: #172332cc;
+  color: white;
+  font-size: 1.375rem;
+  width: 34px;
+  height: 34px;
+  line-height: 1;
+}
+.file-list.locked .remove {
+  display: none;
+}
+.remove:focus-visible {
+  outline-offset: -3px;
+  outline-color: white;
+}
+@media (max-width: 640px) {
+  .file-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Photo viewer */
+.preview,
+#photo-viewer {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.preview {
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+}
+.preview:focus-visible {
+  outline-offset: -3px;
+}
+#photo-viewer {
+  max-width: 96vw;
+}
+#photo-viewer::backdrop {
+  background: #111827ed;
+}
+#photo-viewer form {
+  text-align: right;
+  margin-bottom: 8px;
+}
+#full-photo {
+  display: block;
+  max-width: 94vw;
+  max-height: 80dvh;
+  background: white;
+}
+
+/* Upload status */
+.actions:has(> :not([hidden])) {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+.actions a {
+  font-size: 0.875rem;
+}
+#feedback[role="status"]:not(:empty) {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: #edf5ed;
+  border-radius: 8px;
+  font-size: 0.875rem;
+}
+#overall-progress {
+  margin: 12px 0 16px;
+}
+#progress-bar {
+  width: 100%;
+  height: 12px;
+  display: block;
+  margin-top: 8px;
+}
 @media (max-width: 480px) {
   main {
     padding: 0 16px;
@@ -563,5 +745,8 @@ small {
 
   :where(#workspace) section {
     padding: 16px;
+  }
+  .actions .primary {
+    width: 100%;
   }
 }

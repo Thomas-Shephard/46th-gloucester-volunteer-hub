@@ -142,7 +142,9 @@ class UploadBatchTests(UploadTestCase):
                 self.create_folder.assert_not_awaited()
 
     def test_raw_folder_id_cannot_reserve_upload_numbers(self):
-        self.assertEqual(self.post_batch(existing="folder").status_code, 403)
+        invalid = self.post_batch(existing="folder")
+        self.assertEqual(invalid.status_code, 403)
+        self.assertIn("Change", invalid.json()["detail"])
         self.assertIsNone(self.db.execute("SELECT next_number FROM counters").fetchone())
 
     def test_invalid_photos_are_rejected(self):
