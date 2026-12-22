@@ -473,6 +473,10 @@ input[type="checkbox"] {
   flex: none;
 }
 
+#confirm-event {
+  margin-top: 12px;
+}
+
 /* Event list */
 .events {
   max-height: 280px;
@@ -488,6 +492,12 @@ input[type="checkbox"] {
   text-align: left;
   gap: 14px;
   padding: 12px 14px;
+}
+.event::after {
+  content: "›" / "";
+  color: var(--accent);
+  font-size: 1.5rem;
+  line-height: 1;
 }
 .event:not([hidden]) ~ .event {
   border-top: 1px solid #e8eef2;

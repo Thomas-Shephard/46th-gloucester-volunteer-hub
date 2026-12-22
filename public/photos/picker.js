@@ -19,7 +19,7 @@ export function createPicker(config) {
   const panel = $("album-matches");
   const matchStatus = $("match-status");
   const matchingEvents = $("matching-events");
-  const separate = $("separate-event");
+  const confirmEvent = $("confirm-event");
   const london = { timeZone: "Europe/London" };
   const shortDate = { ...london, day: "numeric", month: "short" };
   const dateFormat = new Intl.DateTimeFormat("en-GB", shortDate);
@@ -86,6 +86,7 @@ export function createPicker(config) {
 
   function showChooser() {
     $("destination-summary").hidden = true;
+    selectDestination(null);
     $("destination-chooser").hidden = false;
     showMode();
     const field = newAlbumPanel.hidden ? $("search") : albumName;
@@ -96,7 +97,6 @@ export function createPicker(config) {
 
   let eventRequest;
   async function loadEvents() {
-    selectDestination(null);
     const year = eventYear.valueAsNumber;
     if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) return;
     list.replaceChildren();
@@ -247,13 +247,13 @@ export function createPicker(config) {
   }
 
   function updateDraft() {
-    const draft = readAlbum();
-    separate.disabled = !draft;
-    const awaitingChoice = lookup && !panel.hidden;
-    selectDestination(awaitingChoice ? null : draft);
+    const pending = lookup && !lookup.matches;
+    const hasMatches = !panel.hidden && matchingEvents.childElementCount > 0;
+    confirmEvent.textContent = hasMatches ? "Create a separate event" : "Confirm event";
+    confirmEvent.disabled = !readAlbum() || pending;
   }
 
-  separate.onclick = () => {
+  confirmEvent.onclick = () => {
     const draft = readAlbum();
     if (draft) showSummary(draft);
   };
@@ -262,7 +262,6 @@ export function createPicker(config) {
     const request = { query, refreshAt: Date.now() + REFRESH_AFTER };
     lookup = request;
     matchingEvents.replaceChildren();
-    separate.hidden = true;
     matchStatus.role = "status";
     matchStatus.textContent = "Checking for existing events...";
     panel.hidden = false;
@@ -293,10 +292,8 @@ export function createPicker(config) {
       button.onclick = () => showSummary(match, lookup);
       matchingEvents.append(button);
     }
-    const count = matchingEvents.childElementCount;
-    panel.hidden = !count;
-    separate.hidden = !count;
-    matchStatus.textContent = count === 1 ? "Is this your event?" : "Is one of these your event?";
+    panel.hidden = !matchingEvents.childElementCount;
+    matchStatus.textContent = "Select an existing event";
   }
 
   return {

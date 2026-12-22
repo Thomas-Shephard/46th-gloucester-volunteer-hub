@@ -240,7 +240,7 @@ class PhotoTests(BrowserTestCase):
         cubs = self.page.get_by_label("Cubs", exact=True)
         cubs.check()
         self.page.get_by_label("Start date").fill("2024-06-02")
-        results = self.page.locator("#matching-events")
+        results = self.page.get_by_role("group", name="Select an existing event")
         expect(results.get_by_role("button")).to_have_count(1)
         results.get_by_role("button", name="Camp").click()
         expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
@@ -311,18 +311,21 @@ class PhotoTests(BrowserTestCase):
         latest.click()
         expect(self.page.locator("#destination-title")).to_have_text("Latest")
 
+    def test_new_event_without_matches_needs_confirmation(self):
+        self.open_new_event()
+        name = self.page.get_by_label("Event name", exact=True)
+        name.fill("Woodland walk")
+        self.page.get_by_label("Cubs", exact=True).check()
+        date = self.page.get_by_label("Start date")
+        date.fill("2024-05-01")
+        self.page.get_by_role("button", name="Confirm event").click()
+        expect(self.page.get_by_role("heading", name="Woodland walk")).to_be_visible()
+        expect(name).to_be_hidden()
+        self.page.get_by_role("button", name="Change").click()
+        expect(name).to_have_value("Woodland walk")
+        expect(date).to_have_value("2024-05-01")
+
     def test_failed_lookup_leaves_new_album_available(self):
-        self.page.route(
-            "/photos/app.js",
-            lambda r: r.fulfill(
-                content_type="text/javascript",
-                body="""import { createPicker } from "./picker.js";
-                    const config = await (await fetch("/api/config")).json();
-                    window.picker = createPicker(config);
-                    document.getElementById("workspace").hidden = false;
-                    await picker.open();""",
-            ),
-        )
         for status, message in [(401, "Sign-in expired"), (503, "Please try again later")]:
             with self.subTest(status=status):
                 self.page.route(
@@ -335,10 +338,9 @@ class PhotoTests(BrowserTestCase):
                 self.page.get_by_label("Cubs", exact=True).check()
                 self.page.get_by_label("Start date").fill("2024-05-01")
                 expect(self.page.locator("#match-status")).to_contain_text(message)
-                self.assertEqual(
-                    self.page.evaluate("window.picker.selected?.album"),
-                    {"name": "Camp", "sections": ["Cubs"], "date": "2024-05-01", "year": 2024},
-                )
+                self.page.get_by_role("button", name="Confirm event").click()
+                expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
+                expect(self.page.locator("#destination-details")).to_contain_text("Cubs · 1 May 2024")
 
     def test_jpeg_and_png_are_redrawn_upright_with_only_capture_times(self):
         self.page.goto("/")
