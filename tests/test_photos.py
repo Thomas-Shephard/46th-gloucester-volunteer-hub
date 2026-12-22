@@ -794,14 +794,13 @@ class PhotoTests(BrowserTestCase):
         }""")
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
-        guidance = self.page.locator("#upload-guidance")
-        expect(guidance).to_be_visible()
-        expect(self.page.get_by_role("progressbar")).to_be_visible()
+        progress = self.page.get_by_role("progressbar")
+        expect(progress).to_be_visible()
         self.page.wait_for_function("window.failBatch !== undefined")
         self.page.evaluate("locks[0].release(); document.dispatchEvent(new Event('visibilitychange'))")
         self.page.evaluate("failBatch()")
         expect(self.feedback).to_have_text("Unavailable")
-        expect(guidance).to_be_hidden()
+        expect(progress).to_be_hidden()
         self.assertEqual(self.page.evaluate("locks.map(lock => lock.released)"), [True, True])
 
     def test_heic_conversion_keeps_capture_time_and_skips_unsupported_files(self):

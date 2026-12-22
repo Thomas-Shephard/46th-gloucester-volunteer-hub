@@ -760,9 +760,7 @@ label.text-button {
   font-variant-numeric: tabular-nums;
 }
 #overall-progress {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  display: grid;
   gap: 8px;
   margin: 12px 0 16px;
   font-size: 0.875rem;
