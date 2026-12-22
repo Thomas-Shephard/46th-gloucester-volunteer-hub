@@ -10,7 +10,7 @@ Install Python 3.13, uv and Node.js 24.
 
 ```sh
 uv sync --locked
-npm install --no-save --package-lock=false wrangler@4.173.1
+npm ci
 npx wrangler d1 migrations apply UPLOADS --local
 uv run pywrangler dev
 ```

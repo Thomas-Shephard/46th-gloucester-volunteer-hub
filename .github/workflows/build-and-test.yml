@@ -8,9 +8,6 @@ on:
 permissions:
   contents: read
 
-env:
-  WRANGLER_VERSION: "4.173.1"
-
 jobs:
   test:
     name: Verify
@@ -27,12 +24,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - run: npm ci
       - run: uv run --locked ruff check
       - run: uv run --locked ruff format --check
       - run: uv run --locked ty check
       - run: uv run --locked playwright install --with-deps --only-shell chromium
       - run: uv run --locked python -m unittest discover -s tests
-      - run: npm install --no-save --package-lock=false "wrangler@$WRANGLER_VERSION"
       - run: uv run --locked pywrangler deploy --dry-run
       - run: node --test tests/*.integration.cjs
 
@@ -55,7 +52,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - run: npm install --no-save --package-lock=false "wrangler@$WRANGLER_VERSION"
+      - run: npm ci
       - run: uv run --locked pywrangler sync
       - name: Bind the production database
         env:
