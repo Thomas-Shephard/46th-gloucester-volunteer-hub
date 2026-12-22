@@ -572,9 +572,6 @@ label.text-button {
   align-items: center;
   font-weight: 400;
 }
-.text-button strong {
-  font-weight: inherit;
-}
 .text-button svg,
 .text-button .drop-hint {
   display: none;
@@ -590,7 +587,10 @@ label.text-button {
   background: #f8fbfd;
   text-align: center;
 }
-.dropzone strong,
+.dropzone #choose-label {
+  font-weight: 900;
+}
+.dropzone #choose-label,
 .dropzone svg {
   color: var(--link);
 }
