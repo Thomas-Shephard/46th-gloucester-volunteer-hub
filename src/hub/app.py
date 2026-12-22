@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, FastAPI, Request
 from pydantic import AnyHttpUrl, ValidationError
 
-from . import auth, scoutworks
+from . import auth
 from .config import binding
 from .group import group, volunteer_links
 from .photos import drive, routes, uploads
@@ -62,11 +62,6 @@ async def config(request: Request):
         "max_file_bytes": routes.MAX_FILE_BYTES,
         "extensions": sorted(uploads.INPUT_EXTENSIONS),
     }
-
-
-@protected.get("/events")
-async def events(request: Request, year: scoutworks.EventYear):
-    return {"events": await scoutworks.events_for(year, request)}
 
 
 protected.include_router(routes.router)

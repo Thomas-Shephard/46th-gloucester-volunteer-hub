@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, ValidationError, field_serializer
 
 from . import http
 from .config import binding
@@ -39,6 +39,10 @@ class Event(BaseModel):
     startsAt: AwareDatetime
     endsAt: AwareDatetime | None
     sections: list[Section]
+
+    @field_serializer("sections")
+    def section_names(self, sections: list[Section]) -> list[str]:
+        return [section.name for section in sections]
 
 
 class EventPage(BaseModel):

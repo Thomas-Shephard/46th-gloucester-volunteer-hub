@@ -1,5 +1,7 @@
 import json
+import re
 from datetime import date
+from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
@@ -12,6 +14,8 @@ API = "https://www.googleapis.com/drive/v3/"
 FOLDER_URL = "https://drive.google.com/drive/folders/"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 MAX_ALBUM_PAGES = 5
+ALBUM_DATE_PREFIX = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2} ")
+DUPLICATE_FOLDERS = "Duplicate album folders found. Ask a group admin to check them."
 
 
 async def _send(request, url, method, data, headers=None) -> http.HttpResponse:
@@ -50,13 +54,21 @@ async def request_json(request, path, method="GET", data=None):
     raise HTTPException(502, "Drive returned an invalid response. Please try again later.")
 
 
-async def folder_pages(request, params):
+async def list_folders(request, query, fields, *, page_size=1000):
+    params = {
+        "q": "trashed = false and mimeType = 'application/vnd.google-apps.folder' and " + query,
+        "fields": f"files({fields}),nextPageToken,incompleteSearch",
+        "pageSize": page_size,
+        "supportsAllDrives": "true",
+        "includeItemsFromAllDrives": "true",
+    }
     tokens = set()
     for _ in range(MAX_ALBUM_PAGES):
         page = await request_json(request, "files?" + urlencode(params))
         if page.get("incompleteSearch"):
             break
-        yield page["files"]
+        for folder in page["files"]:
+            yield folder
         token = page.get("nextPageToken")
         if not token:
             return
@@ -67,55 +79,56 @@ async def folder_pages(request, params):
     raise HTTPException(503, "Drive couldn't finish searching for albums. Please try again later.")
 
 
-async def find_folder(request, query):
-    params = {
-        "q": "trashed = false and mimeType = 'application/vnd.google-apps.folder' and " + query,
-        "fields": "files(id),nextPageToken,incompleteSearch",
-        "pageSize": 2,
-        "supportsAllDrives": "true",
-        "includeItemsFromAllDrives": "true",
-    }
+async def find_folder(request, query: str) -> str | None:
     found = None
-    async for folders in folder_pages(request, params):
-        for folder in folders:
-            if found and found["id"] != folder["id"]:
-                raise HTTPException(409, "Duplicate album folders found. Ask a group admin to check them.")
-            found = folder
+    async for folder in list_folders(request, query, "id", page_size=2):
+        if found is not None and found != folder["id"]:
+            raise HTTPException(409, DUPLICATE_FOLDERS)
+        found = folder["id"]
     return found
 
 
-async def dated_albums(request, day: date, *, exclude):
-    root_id = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
-    params = {
-        "q": "trashed = false and mimeType = 'application/vnd.google-apps.folder' "
-        f"and name contains '{day} ' and appProperties has {{ key='hubRoot' and value='{root_id}' }}",
-        "fields": "files(id,name,parents,appProperties),nextPageToken,incompleteSearch",
-        "pageSize": 1000,
-        "supportsAllDrives": "true",
-        "includeItemsFromAllDrives": "true",
+class EventFolder(NamedTuple):
+    id: str
+    section: str
+    day: date | None
+    title: str
+
+
+async def event_folders(request, root_id, year: int, *, exclude):
+    root = escape_query_value(root_id)
+    year_folder = await find_folder(request, f"'{root}' in parents and name='{year}'")
+    if not year_folder:
+        return {}
+
+    sections = {
+        folder["id"]: folder["name"]
+        async for folder in list_folders(request, f"'{year_folder}' in parents", "id,name")
     }
+    if not sections:
+        return {}
+
+    parents = " or ".join(f"'{folder_id}' in parents" for folder_id in sections)
+    query = f"({parents}) and appProperties has {{ key='hubRoot' and value='{root}' }}"
     albums = {}
-    sections = {}
-    async for folders in folder_pages(request, params):
-        for item in folders:
-            key = item.get("appProperties", {}).get("album", "")
-            if key in exclude or key in albums or not key.startswith(("manual:", "live:")):
-                continue
-            parents = item.get("parents")
-            if not parents or parents[0] == root_id:
-                continue
-            parent = parents[0]
-            if parent not in sections:
-                try:
-                    meta = await verify_folder(request, parent, fields="name")
-                    sections[parent] = meta["name"]
-                except HTTPException as exc:
-                    if exc.status_code != 409:
-                        raise
-                    sections[parent] = None
-            section = sections[parent]
-            if section is not None:
-                albums[key] = (item["id"], ["Photos", str(day.year), section, item["name"]])
+    async for folder in list_folders(request, query, "id,name,parents,appProperties"):
+        key = folder.get("appProperties", {}).get("album", "")
+        if key in exclude or not key.startswith(("manual:", "live:")):
+            continue
+        parent_ids = folder.get("parents")
+        if not parent_ids or parent_ids[0] not in sections:
+            continue
+        name = folder["name"]
+        stamp, _, title = name.partition(" ")
+        try:
+            day = date.fromisoformat(stamp) if ALBUM_DATE_PREFIX.match(name) and title else None
+        except ValueError:
+            day = None
+        if day and day.year != year:
+            continue
+        if key in albums and albums[key].id != folder["id"]:
+            raise HTTPException(409, DUPLICATE_FOLDERS)
+        albums[key] = EventFolder(folder["id"], sections[parent_ids[0]], day, title if day else name)
     return albums
 
 
@@ -135,13 +148,12 @@ async def get_or_create_album(request, path, key):
             if exc.status_code != 409:
                 raise
 
-    found = await find_folder(
+    folder = await find_folder(
         request,
         f"appProperties has {{ key='hubRoot' and value='{root_id}' }} "
         f"and appProperties has {{ key='album' and value='{escape_query_value(key)}' }}",
     )
-    if found:
-        folder = found["id"]
+    if folder:
         await verify_folder(request, folder)
         reserved = await upload_index.reserve_folder(request, root_id, slot, folder, previous=cached)
         if reserved != folder:
@@ -152,7 +164,7 @@ async def get_or_create_album(request, path, key):
     for name in path[:-1]:
         child = await find_folder(request, f"'{parent}' in parents and name='{escape_query_value(name)}'")
         if child:
-            parent = child["id"]
+            parent = child
             continue
 
         folder_key = f"path:{parent}/{name}"

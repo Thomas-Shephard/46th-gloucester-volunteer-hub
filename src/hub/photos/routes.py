@@ -1,7 +1,7 @@
 import hashlib
 import re
 from datetime import date as CalendarDate
-from datetime import datetime
+from datetime import datetime, timedelta
 from os.path import splitext
 from typing import Annotated
 
@@ -63,6 +63,8 @@ class NewAlbum(BaseModel):
         today = datetime.now(LONDON).date()
         if not group.founding_year <= self.year <= today.year:
             raise ValueError(f"Choose a year between {group.founding_year} and {today.year}")
+        if not self.date and drive.ALBUM_DATE_PREFIX.match(self.name):
+            raise ValueError("Leave the date out of the event name")
         if self.date and self.date.year != self.year:
             raise ValueError("The album date and year must match")
         if self.date and self.date > today:
@@ -129,7 +131,12 @@ async def resolve_destination(
 ) -> tuple[str, str]:
     if batch.existing:
         _, existing = uploads.read_ticket(request, batch.existing, "album_match")
-    elif batch.album:
+        folder = existing["folder"]
+        await upload_index.prepare_batch(request, root)
+        await drive.verify_folder(request, folder)
+        return folder, existing["prefix"]
+
+    if batch.album:
         album = batch.album
         label = f"{album.date} {album.name}" if album.date else album.name
         path = ["Photos", str(album.year), section_folder(album.sections), label]
@@ -148,11 +155,6 @@ async def resolve_destination(
         key = f"live:{event.id}"
 
     await upload_index.prepare_batch(request, root)
-    if batch.existing:
-        folder = existing["folder"]
-        await drive.verify_folder(request, folder)
-        return folder, existing["prefix"]
-
     folder = await drive.get_or_create_album(request, path[1:], key)
     return folder, prefix
 
@@ -190,43 +192,87 @@ async def shared_album(link_id: str, request: Request):
         raise HTTPException(410, "This album link is no longer valid. Ask for a new link.") from None
 
 
-@router.get("/album-matches")
-async def album_matches(request: Request, day: CalendarDate):
+async def saved_events(
+    request: Request, year: int, *, exclude=(), day: CalendarDate | None = None, year_only=False
+):
     config, user = uploads.require(request)
-    now = datetime.now(LONDON)
-    if day.year < group.founding_year or day > now.date():
-        raise HTTPException(422, "Choose a valid start date.")
-
-    matches = {}
-    for event in await scoutworks.events_for(day.year, request):
-        if event.startsAt > now or event.startsAt.astimezone(LONDON).date() != day:
-            continue
-        path, _ = event_destination(event)
-        matches[f"live:{event.id}"] = {
-            "id": event.id,
-            "title": event.title,
-            "destination": path,
-            "sections": [s.name for s in event.sections],
-        }
-
-    albums = await drive.dated_albums(request, day, exclude=matches.keys())
     root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
-    for key, (folder, path) in albums.items():
-        _, _, section, name = path
-        title = name.removeprefix(f"{day} ")
+    folders = await drive.event_folders(request, root, year, exclude=exclude)
+    today = datetime.now(LONDON).date()
+    matches = []
+    for folder in folders.values():
+        date = folder.day
+        if date is None:
+            if not year_only:
+                continue
+        elif year_only or date > today or (day and abs((date - day).days) > 1):
+            continue
+        prefix = filename_prefix(date or year, folder.title)
         ticket = auth.sign_token(
-            {"sub": user.sub, "root": root, "folder": folder, "prefix": filename_prefix(day, title)},
+            {"sub": user.sub, "root": root, "folder": folder.id, "prefix": prefix},
             config,
             "album_match",
             3600,
         )
-        matches[key] = {
-            "existing": ticket,
-            "title": title,
-            "destination": path,
-            "sections": re.split(", | and ", section),
-        }
-    return {"matches": list(matches.values())}
+        matches.append(
+            {
+                "existing": ticket,
+                "title": folder.title,
+                "sections": re.split(", | and ", folder.section),
+                "year": year,
+                "startsAt": datetime.combine(date, datetime.min.time(), LONDON) if date else None,
+            }
+        )
+    return matches
+
+
+@router.get("/events")
+async def events(request: Request, year: scoutworks.EventYear):
+    published = await scoutworks.events_for(year, request)
+    if not uploads.enabled(request):
+        return {"events": published}
+    choices = [event.model_dump() for event in published]
+    keys = {f"live:{event.id}" for event in published}
+    choices.extend(await saved_events(request, year, exclude=keys))
+    choices.sort(key=lambda item: item["startsAt"], reverse=True)
+    return {"events": choices}
+
+
+@router.get("/album-matches")
+async def album_matches(
+    request: Request, day: CalendarDate | None = None, year: scoutworks.EventYear | None = None
+):
+    if year is not None and day is None:
+        return {"matches": await saved_events(request, year, year_only=True)}
+    now = datetime.now(LONDON)
+    if not day or year is not None or day.year < group.founding_year or day > now.date():
+        raise HTTPException(422, "Choose a valid start date.")
+
+    uploads.require(request)
+    first_year = max(group.founding_year, (day - timedelta(days=1)).year)
+    last_year = min(now.year, (day + timedelta(days=1)).year)
+    years = range(first_year, last_year + 1)
+    published = {}
+    for event_year in years:
+        for event in await scoutworks.events_for(event_year, request):
+            published[f"live:{event.id}"] = event
+
+    matches: list[dict] = []
+    for event in published.values():
+        if event.startsAt > now:
+            continue
+        start = event.startsAt.astimezone(LONDON).date()
+        nearby = abs((start - day).days) <= 1
+        ongoing = event.endsAt and start <= day <= event.endsAt.astimezone(LONDON).date()
+        if not nearby and not ongoing:
+            continue
+        match = event.model_dump()
+        match["year"] = start.year
+        matches.append(match)
+    for event_year in years:
+        matches.extend(await saved_events(request, event_year, exclude=published, day=day))
+    matches.sort(key=lambda item: abs((item["startsAt"].astimezone(LONDON).date() - day).days))
+    return {"matches": matches}
 
 
 @router.post("/uploads/batch")

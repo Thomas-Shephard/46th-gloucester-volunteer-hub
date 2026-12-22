@@ -198,6 +198,7 @@ class UploadBatchTests(unittest.TestCase):
             {"sections": ["../Cubs"]},
             {"name": ".."},
             {"name": "Walk/run"},
+            {"name": "2024-07-01 Walk"},
             {"date": "2023-06-01"},
             {"date": "2024-02-30"},
             {"year": 2100},
@@ -276,13 +277,56 @@ class AlbumLinkTests(UploadTestCase):
         self.assertEqual(self.client.get(f"{self.url}/{link}").status_code, 401)
         self.assertEqual(self.client.post(self.url, json=self.album).status_code, 401)
 
+    def test_nearby_matches_include_spanning_events_and_cross_new_year(self):
+        camp = Event(
+            id="camp",
+            title="Camp",
+            sections=[],
+            startsAt="2023-12-28T10:00:00Z",
+            endsAt="2024-01-01T12:00:00Z",
+        )
+        walk = Event(id="walk", title="Walk", sections=[], startsAt="2024-01-02T10:00:00Z", endsAt=None)
+        old = camp.model_copy(update={"id": "old", "endsAt": None})
+        folders = {
+            "manual:hike": drive.EventFolder("a", "Cubs", datetime(2023, 12, 31).date(), "Hike"),
+            "manual:trip": drive.EventFolder("b", "Cubs", datetime(2023, 12, 30).date(), "Trip"),
+        }
+        with (
+            patch("src.hub.scoutworks.events_for", side_effect=[[old, camp], [camp, walk]]),
+            patch.object(drive, "event_folders", side_effect=[folders, {}]),
+        ):
+            matches = self.client.get("/api/album-matches?day=2024-01-01").json()["matches"]
+        self.assertCountEqual([item["title"] for item in matches], ["Hike", "Camp", "Walk"])
+
+    def test_future_drive_album_is_unavailable_for_browsing_and_matching(self):
+        tomorrow = datetime(2024, 7, 2).date()
+        day = tomorrow - timedelta(days=1)
+        with (
+            patch("src.hub.photos.routes.datetime", wraps=datetime) as clock,
+            patch("src.hub.scoutworks.events_for", return_value=[]),
+            patch.object(
+                drive,
+                "event_folders",
+                return_value={"manual:walk": drive.EventFolder("id", "Cubs", tomorrow, "Walk")},
+            ),
+        ):
+            clock.now.return_value = datetime.combine(day, datetime.min.time(), UTC)
+            self.assertEqual(self.client.get(f"/api/events?year={day.year}").json(), {"events": []})
+            self.assertEqual(self.client.get(f"/api/album-matches?day={day}").json(), {"matches": []})
+
     def test_suggested_album_reuses_signed_folder_and_deduplicates_events(self):
-        event = Event(id="camp", title="Camp", startsAt="2024-06-30T23:30:00Z", endsAt=None, sections=[])
+        event = Event(
+            id="camp",
+            title="Camp",
+            startsAt="2024-06-30T23:30:00Z",
+            endsAt=None,
+            sections=[Section(name="Cubs")],
+        )
         folders = [
             {
                 "id": "linked",
                 "name": "2024-07-01 Camp",
-                "parents": ["other"],
+                "parents": ["section"],
                 "appProperties": {"album": "live:camp"},
             },
             {
@@ -292,20 +336,39 @@ class AlbumLinkTests(UploadTestCase):
                 "appProperties": {"album": "manual:abc"},
             },
         ]
+        folders.append(
+            {
+                "id": "old",
+                "name": "Group picnic",
+                "parents": ["section"],
+                "appProperties": {"album": "manual:picnic"},
+            }
+        )
+        pages = [
+            {"files": [{"id": "year"}]},
+            {"files": [{"id": "section", "name": "Cubs and Scouts"}]},
+            {"files": folders},
+        ]
         with (
-            patch("src.hub.scoutworks.events_for", return_value=[event]),
-            patch("src.hub.photos.drive.request_json", return_value={"files": folders}),
-            patch("src.hub.photos.drive.verify_folder", return_value={"name": "Cubs and Scouts"}) as check,
+            patch("src.hub.scoutworks.events_for", return_value=[event]) as scoutworks,
+            patch("src.hub.photos.drive.request_json", side_effect=pages * 3),
         ):
+            choices = self.client.get("/api/events?year=2024").json()["events"]
+            self.assertEqual([item["title"] for item in choices], ["Camp", "Hike"])
+            self.assertEqual(choices[0]["sections"], ["Cubs"])
+            self.assertEqual(choices[1]["sections"], ["Cubs", "Scouts"])
             result = self.client.get("/api/album-matches?day=2024-07-01").json()
-        check.assert_awaited_once()
-        self.assertEqual(check.await_args_list[0].args[1], "section")
+            scoutworks.reset_mock()
+            historical = self.client.get("/api/album-matches?year=2024").json()["matches"]
+            scoutworks.assert_not_awaited()
+            self.assertEqual([item["title"] for item in historical], ["Group picnic"])
         self.assertEqual(len(result["matches"]), 2)
         self.assertEqual(result["matches"][0]["id"], "camp")
+        self.assertEqual(result["matches"][0]["sections"], ["Cubs"])
         match = result["matches"][1]
         self.assertEqual(match["title"], "Hike")
         self.assertEqual(match["sections"], ["Cubs", "Scouts"])
-        body = {"existing": match["existing"], "photos": [{"name": "a.jpg", "size": 10}]}
+        body = {"existing": choices[1]["existing"], "photos": [{"name": "a.jpg", "size": 10}]}
         with (
             patch("src.hub.photos.drive.get_or_create_album") as create,
             patch("src.hub.photos.drive.verify_folder", return_value={}),
