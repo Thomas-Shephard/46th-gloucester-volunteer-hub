@@ -98,6 +98,7 @@ class PhotoTests(BrowserTestCase):
         expect(month).to_have_value("07")
         self.page.clock.set_system_time("2024-07-01T12:00:00Z")
         self.page.get_by_role("button", name="Camp").click()
+        expect(self.page.get_by_role("heading", name="Camp")).to_be_visible()
         expect(warning).to_be_empty()
 
     def test_section_and_month_filters_find_saved_events(self):
@@ -129,7 +130,9 @@ class PhotoTests(BrowserTestCase):
                     times=1,
                 )
                 self.page.goto("/photos/")
-                expect(self.page.locator("#events-status")).to_contain_text("try again")
+                expect(self.page.locator("#events-status")).to_have_text(
+                    "Something went wrong. Please try again later."
+                )
 
     def test_missing_event_name_stays_flagged_until_corrected(self):
         self.open_new_event()
@@ -204,13 +207,18 @@ class PhotoTests(BrowserTestCase):
         self.open_new_event()
         self.page.get_by_label("Cubs", exact=True).check()
         date = self.page.get_by_label("Start date", exact=True)
+        requests = []
+        self.page.on("request", requests.append)
         date.focus()
         date.evaluate("input => input.showPicker()")
         self.page.keyboard.press("PageUp")
         self.page.keyboard.press("PageUp")
         expect(self.page.locator("#album-date:open")).to_be_visible()
-        with self.page.expect_request("**/api/album-matches?day=*"):
+        with self.page.expect_request("**/api/album-matches?day=*") as search:
             self.page.keyboard.press("Enter")
+        searches = [r for r in requests if "/api/album-matches?" in r.url]
+        self.assertEqual(searches, [search.value])
+        self.assertTrue(search.value.url.endswith("?day=" + date.input_value()))
 
     def test_section_changes_filter_cached_matches(self):
         calls = []
