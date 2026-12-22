@@ -171,16 +171,25 @@ function addFiles(incoming) {
       `each up to ${config.max_file_bytes / 1048576} MiB.`;
 }
 
+async function loadImageTools() {
+  try {
+    return await import("./image.js");
+  } catch (cause) {
+    throw new Error("Couldn't load the photo tools. Reload the page and select your photos again.", { cause });
+  }
+}
+
 async function makeThumbnail(entry) {
   if (!entry.row.isConnected) return;
-  let preview;
+  let tools;
   try {
-    const { photoPreview } = await import("./image.js");
-    preview = await photoPreview(entry.file);
-  } catch {
+    tools = await loadImageTools();
+  } catch (error) {
+    if (entry.row.isConnected) $("feedback").textContent = error.message;
     return;
   }
-  if (entry.row.isConnected) showThumbnail(entry, preview);
+  const preview = await tools.photoPreview(entry.file).catch(() => null);
+  if (preview && entry.row.isConnected) showThumbnail(entry, preview);
 }
 
 $("files").onchange = (e) => {
@@ -228,7 +237,6 @@ $("upload").onclick = async () => {
   keepAwake();
   try {
     await uploadBatch();
-    uploadSummary();
   } catch (error) {
     if (albumTicket) uploadSummary("remaining");
     $("feedback").textContent = error.message;
@@ -293,9 +301,16 @@ async function prepareBatch() {
 }
 
 async function uploadBatch() {
+  const { preparePhoto } = await loadImageTools();
+  let paused = false;
   async function renewAccess() {
-    const result = await api("/api/uploads/resume", { album: albumTicket });
-    return result.access;
+    try {
+      const result = await api("/api/uploads/resume", { album: albumTicket });
+      return result.access;
+    } catch (error) {
+      paused = true;
+      throw error;
+    }
   }
 
   let access = albumTicket ? renewAccess() : prepareBatch();
@@ -314,28 +329,27 @@ async function uploadBatch() {
     }
   }
 
-  let accessError;
   const errors = new Set();
   await uploadQueue(files, async (entry) => {
-    if (entry.outcome || accessError) return;
+    if (entry.outcome || paused) return;
     try {
       showStatus(entry, "uploading");
-      const result = await uploadPhoto(entry, requestUpload);
+      const result = await uploadPhoto(entry, requestUpload, preparePhoto);
       if (!result.verified) throw new Error("Drive did not verify this file.");
       entry.outcome = result.duplicate ? "duplicate" : "uploaded";
       showStatus(entry, entry.outcome);
     } catch (error) {
       showStatus(entry, "failed", error.message);
-      if (error.status === 401 || error.status === 403) accessError = error;
-      else if (!entry.receipt || error.status === 409 || error.status === 422) errors.add(error.message);
+      if (error.status === 401 || error.status === 403) paused = true;
+      if (!entry.receipt || [401, 403, 409, 422].includes(error.status)) errors.add(error.message);
     }
     updateProgress();
   });
-  if (accessError) throw accessError;
+  uploadSummary(paused ? "remaining" : "failed");
   $("feedback").textContent = [...errors].join(" ");
 }
 
-async function uploadPhoto(entry, requestUpload) {
+async function uploadPhoto(entry, requestUpload, preparePhoto) {
   const complete = () => photoRequest("/api/uploads/complete", { receipt: entry.receipt });
   if (entry.receipt) {
     // A lost response can leave a finished upload waiting for verification.
@@ -346,7 +360,6 @@ async function uploadPhoto(entry, requestUpload) {
       entry.receipt = null;
     }
   }
-  const { preparePhoto } = await import("./image.js");
   const copy = await preparePhoto(entry.file);
   const session = await requestUpload({
     album: albumTicket,
@@ -367,7 +380,7 @@ async function uploadPhoto(entry, requestUpload) {
   return complete();
 }
 
-function uploadSummary(incomplete = "failed") {
+function uploadSummary(incomplete) {
   const counts = { uploaded: 0, duplicate: 0, failed: 0 };
   for (const entry of files) counts[entry.outcome || "failed"]++;
   const { uploaded, duplicate, failed } = counts;

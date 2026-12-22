@@ -672,6 +672,17 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator(".file-row")).to_have_count(1)
         expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
 
+    def test_missing_image_module_offers_recovery_before_and_during_upload(self):
+        self.page.route("/photos/image.js", lambda route: route.abort())
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files(PHOTO)
+        message = "Couldn't load the photo tools. Reload the page and select your photos again."
+        expect(self.feedback).to_have_text(message)
+        self.upload.click()
+        expect(self.feedback).to_have_text(message)
+        expect(self.upload).to_be_enabled()
+        expect(self.page.get_by_role("button", name="Remove walk.png")).to_be_visible()
+
     def test_damaged_photo_never_starts_a_transfer(self):
         self.config["extensions"] = [".jpg"]
         self.page.goto(EVENT_LINK)
@@ -810,6 +821,23 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.feedback).to_have_text("Access denied.")
+
+    def test_failed_access_renewal_leaves_queued_photos_unprocessed(self):
+        self.page.route(
+            "/api/uploads/start",
+            lambda r: r.fulfill(status=403, headers={"X-Upload-Access": "expired"}, json={}),
+        )
+        self.page.route(
+            "/api/uploads/resume",
+            lambda r: r.fulfill(status=503, json={"detail": "Access check unavailable."}),
+        )
+        self.page.goto(EVENT_LINK)
+        photos: list[FilePayload] = [{**PHOTO, "buffer": PNG + bytes([i])} for i in range(6)]
+        self.page.locator("#files").set_input_files(photos)
+        self.upload.click()
+        expect(self.feedback).to_have_text("Access check unavailable.")
+        expect(self.photos_heading).to_have_text("6 photos remaining")
+        self.assertLessEqual(self.page.locator('[data-state="failed"]').count(), 2)
 
     def test_parallel_uploads_share_one_access_renewal(self):
         renewals = []
@@ -1000,6 +1028,21 @@ class PhotoTests(BrowserTestCase):
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 photos failed")
         expect(self.feedback).to_have_text(message)
+
+    def test_sign_in_expiry_preserves_verification_warnings(self):
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/drive", lambda r: r.fulfill(status=200))
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=401, json={}))
+        self.page.route(
+            "/api/uploads/complete",
+            lambda r: r.fulfill(status=409, json={"detail": "Check the album before retrying."}),
+            times=1,
+        )
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.upload.click()
+        expect(self.feedback).to_contain_text("Sign-in expired")
+        expect(self.feedback).to_contain_text("Check the album before retrying.")
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
         starts = []
