@@ -905,11 +905,18 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
         self.upload.click()
         expect(self.feedback).to_have_text("1 photo uploaded. 1 failed.")
+        change = self.page.get_by_role("button", name="Change")
+        expect(change).to_be_disabled()
         with self.page.expect_request("/api/uploads/complete") as retry:
             self.page.get_by_role("button", name="Retry failed photos").click()
         self.assertEqual(retry.value.post_data_json, {"receipt": "pending"})
         expect(self.feedback).to_have_text("2 photos uploaded.")
         self.assertEqual(transfers, ["PUT", "PUT"])
+        expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
+        change.click()
+        self.page.get_by_role("button", name="Camp").click()
+        expect(self.page.get_by_label("Choose photos")).to_be_visible()
+        expect(self.feedback).to_be_empty()
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
         starts = []

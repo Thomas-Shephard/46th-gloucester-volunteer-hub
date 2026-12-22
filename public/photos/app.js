@@ -51,8 +51,8 @@ function updateProgress() {
 function updateControls() {
   $("add-photos").hidden = !picker.selected || picker.future;
   const locked = uploading || !!albumTicket;
-  document.querySelector(".destination-actions").hidden = locked;
   const complete = files.every((entry) => entry.outcome);
+  $("change-destination").disabled = uploading || (!!albumTicket && !complete);
   window.onbeforeunload = uploading || !complete ? warnBeforeLeaving : null;
 
   const count = `${files.length} photo${files.length === 1 ? "" : "s"}`;
@@ -135,11 +135,10 @@ function clearSelection() {
   files = [];
   repeatedPhotos = 0;
   albumTicket = null;
-  selectionChanged();
-  $("files").focus();
 }
 
 function selectionChanged() {
+  if (!picker.selected && albumTicket) clearSelection();
   feedback();
   updateControls();
 }
@@ -198,7 +197,11 @@ $("files").onchange = (e) => {
   addFiles(e.target.files);
   e.target.value = "";
 };
-$("clear").onclick = clearSelection;
+$("clear").onclick = () => {
+  clearSelection();
+  selectionChanged();
+  $("files").focus();
+};
 const dropzone = $("add-photos");
 dropzone.ondragover = (event) => {
   event.preventDefault();
