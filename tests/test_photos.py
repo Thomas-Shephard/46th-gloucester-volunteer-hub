@@ -987,7 +987,7 @@ class PhotoTests(BrowserTestCase):
         starts = []
 
         def duplicate(route):
-            starts.append(route.request.post_data_json)
+            starts.append(route.request)
             route.fulfill(json={**VERIFIED, "duplicate": True})
 
         self.page.route("/api/uploads/start", duplicate)
@@ -1014,9 +1014,14 @@ class PhotoTests(BrowserTestCase):
             lambda r: r.fulfill(json={"album": "second", "access": "fresh", "folder_url": FOLDER_URL}),
         )
         self.page.get_by_label("Add more").set_input_files([PHOTO, OTHER_PHOTO])
-        self.upload.click()
+        with self.page.expect_request("**/api/uploads/batch*") as second:
+            self.upload.click()
+        body = second.value.post_data_json
+        assert body is not None
+        self.assertEqual(len(body["photos"]), 2)
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
-        self.assertEqual([body["album"] for body in starts], ["ticket", "second", "second"])
+        self.assertEqual([r.post_data_json["album"] for r in starts], ["ticket", "second", "second"])
+        self.assertEqual([r.headers.get("x-upload-access") for r in starts], ["access", "fresh", "fresh"])
 
     def test_mixed_batch_counts_duplicates_and_links_to_the_selected_album(self):
         def start(route):
@@ -1137,8 +1142,9 @@ class PhotoTests(BrowserTestCase):
 
         def transfer(route):
             receipt = route.request.url.rsplit("/", 1)[1]
-            if route.request.method == "PUT" and route.request.post_data_buffer:
-                transfers.append(receipt)
+            data = route.request.post_data_buffer
+            if route.request.method == "PUT" and data:
+                transfers.append((receipt, data))
             route.fulfill(status=404 if receipt == "photo-1-attempt-1" else 200)
 
         def complete(route):
@@ -1166,13 +1172,17 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#files")).to_be_disabled()
         expect(self.feedback).to_be_empty()
         expect(self.page.get_by_role("button", name="Change")).to_be_disabled()
-        self.upload.click()
+        with self.page.expect_request("/api/uploads/start") as retry:
+            self.upload.click()
+        self.assertEqual(retry.value.headers.get("x-upload-access"), "fresh")
         expect(self.photos_heading).to_have_text("2 photos uploaded")
         expect(self.summary).to_have_text("1 duplicate skipped")
         expect(self.page.locator('[data-state="uploaded"]')).to_have_count(2)
         self.assertEqual(receipts, ["photo-0-attempt-1", "photo-1-attempt-1", "photo-1-attempt-2"])
         self.assertCountEqual(starts, [0, 1, 1])
-        self.assertCountEqual(transfers, receipts)
+        self.assertCountEqual([receipt for receipt, _ in transfers], receipts)
+        bodies = dict(transfers)
+        self.assertEqual(bodies["photo-1-attempt-2"], bodies["photo-1-attempt-1"])
 
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
         hashes = []
