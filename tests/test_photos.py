@@ -11,6 +11,11 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
 PHOTO: FilePayload = {"name": "walk.png", "mimeType": "image/png", "buffer": PNG}
+OTHER_PHOTO: FilePayload = {
+    "name": "other.png",
+    "mimeType": "image/png",
+    "buffer": (Path(__file__).parent / "fixtures" / "metadata.png").read_bytes(),
+}
 SESSION = {"receipt": "pending", "url": "/drive"}
 VERIFIED = {"verified": True}
 FOLDER_URL = "https://drive.google.com/drive/folders/test"
@@ -106,15 +111,23 @@ class PhotoTests(BrowserTestCase):
     def test_cancelling_sign_out_keeps_the_selection_and_session(self):
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
-        self.page.route("/api/auth/logout", lambda r: r.fulfill(json={"signed_out": True}))
+        logouts = []
+
+        def logout(route):
+            logouts.append(route.request.method)
+            route.fulfill(json={"signed_out": True})
+
+        self.page.route("/api/auth/logout", logout)
         button = self.page.get_by_role("button", name="Sign out")
         self.page.once("dialog", lambda dialog: dialog.dismiss())
         button.click()
         expect(self.upload).to_be_enabled()
         expect(self.page.locator(".preview")).to_be_visible()
+        self.assertFalse(logouts)
         self.page.once("dialog", lambda dialog: dialog.accept())
         button.click()
         expect(self.page).to_have_url("https://hub.test/")
+        self.assertEqual(logouts, ["POST"])
 
     def test_shared_event_opens_the_summary_and_shares_the_same_link(self):
         other = {**EVENT, "id": "walk", "title": "Walk"}
@@ -789,7 +802,13 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/drive", lambda r: r.fulfill(status=200))
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
         self.page.locator("#files").set_input_files(PHOTO)
-        self.upload.click()
+        with self.page.expect_request("/api/uploads/batch") as batch:
+            self.upload.click()
+        body = batch.value.post_data_json
+        assert body is not None
+        self.assertEqual(
+            body.get("album"), {"name": "Walk", "sections": ["Cubs"], "date": "2024-06-01", "year": 2024}
+        )
         expect(self.photos_heading).to_have_text("1 photo uploaded")
         expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
 
@@ -923,7 +942,7 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/api/uploads/start", start)
         self.page.route("/api/uploads/resume", renew)
         self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.page.locator("#files").set_input_files([PHOTO, OTHER_PHOTO])
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         self.assertEqual(renewals, [{"album": "ticket"}])
@@ -979,7 +998,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         expect(self.page.get_by_role("img", name="copy.png: duplicate")).to_be_visible()
         self.assertEqual(len(starts), 1)
-        self.page.get_by_label("Add more").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.page.get_by_label("Add more").set_input_files([PHOTO, OTHER_PHOTO])
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         self.assertEqual(len(starts), 3)
@@ -995,8 +1014,7 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
         self.page.goto(EVENT_LINK)
         self.page.route("/drive", lambda r: r.fulfill(status=200))
-        other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
-        self.page.locator("#files").set_input_files([PHOTO, other])
+        self.page.locator("#files").set_input_files([PHOTO, OTHER_PHOTO])
         self.page.get_by_role("button", name="Clear").press("Tab")
         skip = self.page.get_by_role("button", name="Skip to upload")
         expect(skip).to_be_focused()
@@ -1020,19 +1038,24 @@ class PhotoTests(BrowserTestCase):
         expect(self.upload).to_have_text("Upload 1 photo")
         expect(self.summary).to_be_empty()
 
-    def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
+    def track_transfers(self):
         transfers = []
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=503), times=1)
-        self.page.route("/api/uploads/start", lambda r: r.abort(), times=1)
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
-        self.page.route("/api/uploads/complete", lambda r: r.abort(), times=1)
 
         def transfer(route):
             transfers.append(route.request.method)
             route.fulfill(status=200)
 
         self.page.route("/drive", transfer)
+        return transfers
+
+    def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
+        transfers = self.track_transfers()
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=503), times=1)
+        self.page.route("/api/uploads/start", lambda r: r.abort(), times=1)
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.route("/api/uploads/complete", lambda r: r.abort(), times=1)
+
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
@@ -1040,15 +1063,25 @@ class PhotoTests(BrowserTestCase):
         self.assertEqual(transfers, ["PUT"])
         expect(self.feedback).to_be_empty()
 
-    def test_unverified_response_leaves_the_photo_available_for_retry(self):
+    def test_retry_verifies_the_existing_receipt_without_resending_the_photo(self):
+        transfers = self.track_transfers()
+        receipts = []
+
+        def complete(route):
+            receipts.append(route.request.post_data_json["receipt"])
+            route.fulfill(json={"verified": len(receipts) == 2})
+
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/drive", lambda r: r.fulfill(status=200))
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json={"verified": False}))
+        self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
+        self.page.route("/api/uploads/complete", complete)
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 photo failed")
-        expect(self.page.get_by_role("button", name="Retry")).to_be_enabled()
+        self.page.get_by_role("button", name="Retry").click()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.assertEqual(receipts, ["pending", "pending"])
+        self.assertEqual(transfers, ["PUT"])
 
     def test_verification_conflicts_show_one_message_for_the_batch(self):
         message = "Could not verify this upload. Please check the album before retrying."
@@ -1056,7 +1089,7 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/drive", lambda r: r.fulfill(status=200))
         self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={"detail": message}))
         self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.page.locator("#files").set_input_files([PHOTO, OTHER_PHOTO])
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 photos failed")
         expect(self.feedback).to_have_text(message)
@@ -1071,27 +1104,36 @@ class PhotoTests(BrowserTestCase):
             times=1,
         )
         self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "buffer": PNG + b"different"}])
+        self.page.locator("#files").set_input_files([PHOTO, OTHER_PHOTO])
         self.upload.click()
         expect(self.feedback).to_contain_text("Sign-in expired")
         expect(self.feedback).to_contain_text("Check the album before retrying.")
 
     def test_retry_restarts_only_the_unfinished_transfer(self):
         starts = []
+        receipts = []
 
         def start(route):
             index = route.request.post_data_json["index"]
             starts.append(index)
-            route.fulfill(json={"url": f"/drive/{index}", "receipt": str(index)})
+            receipt = f"photo-{index}-attempt-{starts.count(index)}"
+            route.fulfill(json={"url": f"/drive/{index}", "receipt": receipt})
+
+        def complete(route):
+            receipt = route.request.post_data_json["receipt"]
+            receipts.append(receipt)
+            if receipt == "photo-1-attempt-1":
+                route.fulfill(status=409, json={})
+            else:
+                route.fulfill(json=VERIFIED)
 
         self.page.route("/api/uploads/start", start)
         self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
         self.page.route("/drive/*", lambda r: r.fulfill(status=200))
         self.page.route("/drive/1", lambda r: r.fulfill(status=404), times=1)
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.route("/api/uploads/complete", complete)
         self.page.goto(EVENT_LINK)
-        other: FilePayload = {**PHOTO, "name": "other.png", "buffer": PNG + b"different"}
-        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "name": "copy.png"}, other])
+        self.page.locator("#files").set_input_files([PHOTO, {**PHOTO, "name": "copy.png"}, OTHER_PHOTO])
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 photo failed")
         expect(self.summary).to_have_text("1 uploaded · 1 duplicate skipped")
@@ -1103,24 +1145,24 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#files")).to_be_disabled()
         expect(self.feedback).to_be_empty()
         expect(self.page.get_by_role("button", name="Change")).to_be_disabled()
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(status=409, json={}), times=1)
         self.upload.click()
         expect(self.photos_heading).to_have_text("2 photos uploaded")
         expect(self.summary).to_have_text("1 duplicate skipped")
         expect(self.page.locator('[data-state="uploaded"]')).to_have_count(2)
+        self.assertEqual(receipts, ["photo-0-attempt-1", "photo-1-attempt-1", "photo-1-attempt-2"])
         self.assertCountEqual(starts, [0, 1, 1])
 
     def test_reselecting_after_reload_skips_a_photo_that_reached_drive(self):
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json={**VERIFIED, "duplicate": True}))
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION), times=1)
-        transfers = []
+        hashes = []
 
-        def transfer(route):
-            transfers.append(route.request.method)
-            route.fulfill(status=200)
+        def start(route):
+            body = route.request.post_data_json
+            hashes.append((body["original_sha256"], body["sha256"]))
+            route.fulfill(json=SESSION if len(hashes) == 1 else {**VERIFIED, "duplicate": True})
 
-        self.page.route("/drive", transfer)
+        self.page.route("/api/uploads/start", start)
         confirmations = []
+        transfers = self.track_transfers()
 
         def interrupt(route):
             confirmations.append(route.request.post_data_json["receipt"])
@@ -1138,4 +1180,6 @@ class PhotoTests(BrowserTestCase):
         self.page.locator("#files").set_input_files(PHOTO)
         self.upload.click()
         expect(self.photos_heading).to_have_text("1 duplicate skipped")
+        self.assertEqual(len(hashes), 2)
+        self.assertEqual(hashes[0], hashes[1])
         self.assertEqual(transfers, ["PUT"])
