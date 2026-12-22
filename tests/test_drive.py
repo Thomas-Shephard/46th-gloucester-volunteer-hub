@@ -20,10 +20,11 @@ class DriveRequestTests(unittest.IsolatedAsyncioTestCase):
         self.remote.return_value = drive.http.HttpResponse(200, b'{"id":"file"}')
         self.assertEqual(await drive.request_json(None, "files/file"), {"id": "file"})
         for body in (b"", b"invalid", b"[]"):
-            with self.subTest(body=body), self.assertRaises(HTTPException) as error:
+            with self.subTest(body=body):
                 self.remote.return_value = drive.http.HttpResponse(200, body)
-                await drive.request_json(None, "files/file")
-            self.assertEqual(error.exception.status_code, 502)
+                with self.assertRaises(HTTPException) as error:
+                    await drive.request_json(None, "files/file")
+                self.assertEqual(error.exception.status_code, 502)
 
     async def test_resumable_upload_requires_a_drive_location_instead_of_json(self):
         url = "https://www.googleapis.com/upload/drive/v3/files?upload_id=example"
@@ -35,25 +36,32 @@ class DriveRequestTests(unittest.IsolatedAsyncioTestCase):
         headers = self.remote.await_args_list[-1].kwargs["headers"]
         self.assertEqual(headers["X-Upload-Content-Type"], "image/jpeg")
         self.assertEqual(headers["X-Upload-Content-Length"], "10")
-        for location in (None, "https://[", "https://example.org/upload/drive/v3/files"):
-            with self.subTest(location=location), self.assertRaises(HTTPException) as error:
+        for location in (
+            None,
+            "https://[",
+            "https://example.org/upload/drive/v3/files",
+            "http://www.googleapis.com/upload/drive/v3/files",
+            "https://www.googleapis.com/drive/v3/files",
+        ):
+            with self.subTest(location=location):
                 self.remote.return_value = drive.http.HttpResponse(200, b"", location)
-                await drive.start_resumable_upload(None, {}, 10, LOCAL)
-            self.assertEqual(error.exception.status_code, 502)
+                with self.assertRaises(HTTPException) as error:
+                    await drive.start_resumable_upload(None, {}, 10, LOCAL)
+                self.assertEqual(error.exception.status_code, 502)
 
 
 class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.album = {
             "id": "album",
-            "parents": ["section"],
+            "parents": ["cubs"],
             "name": "2024-07-01 Walk",
             "appProperties": {"album": "manual:walk"},
         }
 
     async def find_albums(self, *pages):
         year = {"files": [{"id": "year"}]}
-        sections = {"files": [{"id": "section", "name": "Cubs"}]}
+        sections = {"files": [{"id": "cubs", "name": "Cubs"}]}
         with patch.object(drive, "request_json", side_effect=[year, sections, *pages]):
             return await drive.event_folders(None, ROOT, 2024, exclude=set())
 
@@ -91,7 +99,7 @@ class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
                 await drive.find_folder(None, "test")
             self.assertEqual(error.exception.status_code, 503)
 
-    async def test_album_search_scopes_each_page_to_the_archive_and_section(self):
+    async def test_album_search_scopes_each_page_to_the_archive_and_sections(self):
         def respond(request, path):
             params = parse_qs(urlsplit(path).query)
             query = params["q"][0]
@@ -101,11 +109,16 @@ class FolderSearchTests(unittest.IsolatedAsyncioTestCase):
                 return {"files": [{"id": "year"}]}
             if "'year' in parents" in query:
                 if not token:
-                    return {"files": [], "nextPageToken": "more-sections"}
+                    return {
+                        "files": [{"id": "scouts", "name": "Scouts"}],
+                        "nextPageToken": "more-sections",
+                    }
                 self.assertEqual(token, ["more-sections"])
-                return {"files": [{"id": "section", "name": "Cubs"}]}
+                return {"files": [{"id": "cubs", "name": "Cubs"}]}
 
-            self.assertIn("'section' in parents", query)
+            self.assertIn("'scouts' in parents", query)
+            self.assertIn("'cubs' in parents", query)
+            self.assertIn("appProperties", params["fields"][0])
             self.assertIn("key='hubRoot'", query)
             self.assertIn(f"value='{ROOT}'", query)
             if not token:
@@ -197,10 +210,10 @@ class AlbumFolderTests(IndexTestCase):
                 self.subTest(name=name, parent=parent),
                 patch.object(drive, "request_json", side_effect=HTTPException(409, "Conflict")),
                 patch.object(drive, "verify_folder", return_value={"name": name, "parents": [parent]}),
-                self.assertRaises(HTTPException) as error,
             ):
-                await drive.create_folder(self.request, "section", "year", "Cubs")
-            self.assertEqual(error.exception.status_code, 409)
+                with self.assertRaises(HTTPException) as error:
+                    await drive.create_folder(self.request, "section", "year", "Cubs")
+                self.assertEqual(error.exception.status_code, 409)
 
     async def test_album_uses_reserved_section_after_creation_conflict(self):
         await idx.reserve_folder(self.request, ROOT, "path:year/Cubs", "section")
@@ -219,7 +232,8 @@ class AlbumFolderTests(IndexTestCase):
 
     async def test_cached_album_is_checked_again_before_reuse(self):
         await idx.reserve_folder(self.request, ROOT, "album:live:camp", "folder")
-        with patch.object(drive, "request_json", return_value={"parents": [ROOT]}):
+        parents = [{"parents": ["section"]}, {"parents": ["year"]}, {"parents": [ROOT]}]
+        with patch.object(drive, "request_json", side_effect=parents):
             self.assertEqual(await drive.get_or_create_album(self.request, ["Camp"], "live:camp"), "folder")
 
         with (
