@@ -16,9 +16,13 @@ async function start() {
       return;
     }
     const picker = createPicker(config);
-    $("loading").hidden = true;
+    const params = current.searchParams;
+    if (!params.has("event") && !params.has("album")) {
+      $("loading").hidden = true;
+      $("workspace").hidden = false;
+    }
+    await picker.open(params);
     $("workspace").hidden = false;
-    await picker.open();
   } catch {
     $("workspace").hidden = true;
     $("startup-error").hidden = false;

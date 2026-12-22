@@ -322,7 +322,8 @@ h2 {
 }
 label,
 legend,
-.text-button {
+.text-button,
+#link-status {
   font-size: 0.8125rem;
 }
 label,
@@ -460,7 +461,12 @@ input[type="checkbox"] {
   width: 17px;
   height: 17px;
 }
-#destination-summary div {
+#destination-summary {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+#destination-summary > div:first-child {
+  flex: 1 1 14rem;
   overflow-wrap: anywhere;
 }
 #destination-title {
@@ -469,12 +475,19 @@ input[type="checkbox"] {
 #destination-details {
   font-size: 0.875rem;
 }
-#change-destination {
-  flex: none;
+.destination-actions {
+  display: flex;
+  gap: 16px;
 }
-
+#share-upload {
+  min-width: 44px;
+}
 #confirm-event {
   margin-top: 12px;
+}
+
+#workspace #notice:not(:empty) {
+  margin: 0 0 16px;
 }
 
 /* Event list */

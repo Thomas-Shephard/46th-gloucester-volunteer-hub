@@ -19,6 +19,9 @@ export function createPicker(config) {
   const panel = $("album-matches");
   const matchStatus = $("match-status");
   const matchingEvents = $("matching-events");
+  const share = $("share-upload");
+  const change = $("change-destination");
+  const linkStatus = $("link-status");
   const confirmEvent = $("confirm-event");
   const london = { timeZone: "Europe/London" };
   const shortDate = { ...london, day: "numeric", month: "short" };
@@ -27,7 +30,7 @@ export function createPicker(config) {
   const monthFormat = new Intl.DateTimeFormat("en-GB", { ...london, month: "2-digit" });
   const startFormat = new Intl.DateTimeFormat("en-GB", { ...london, dateStyle: "long", timeStyle: "short" });
 
-  function open() {
+  async function open(params) {
     for (const name of config.album_sections) {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -45,6 +48,30 @@ export function createPicker(config) {
       albumYear.add(new Option(year, year));
     }
 
+    const albumId = params.get("album");
+    const eventId = params.get("event");
+    if (albumId !== null) {
+      try {
+        if (!/^[a-f0-9]{32}$/.test(albumId)) throw new Error("This album link isn't valid. Ask for a new link.");
+        const album = await api("/api/album-links/" + albumId);
+        $("choose-new").checked = true;
+        albumName.value = album.name;
+        for (const input of sectionsField.elements) input.checked = album.sections.includes(input.value);
+        albumYear.value = album.year;
+        albumDate.value = album.date || "";
+        yearOnly.checked = !album.date;
+        showSummary({ album, title: album.name });
+        return;
+      } catch (error) {
+        $("notice").textContent = error.message;
+      }
+    } else if (eventId !== null) {
+      $("choose-existing").checked = true;
+      eventYear.value = params.get("year") || "";
+      if (eventId && eventYear.checkValidity()) return loadEvents(eventId);
+      $("notice").textContent = "This upload link isn't available. Choose another event.";
+      eventYear.value = eventYear.max;
+    }
     return showMode();
   }
 
@@ -60,6 +87,9 @@ export function createPicker(config) {
 
   function selectDestination(choice) {
     selected = choice;
+    if (choice) $("notice").textContent = "";
+    share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
+    linkStatus.textContent = "";
     const start = Date.parse(choice?.startsAt);
     $("event-warning").textContent =
       start > Date.now() ? `You can upload photos from ${startFormat.format(start)}.` : "";
@@ -81,7 +111,7 @@ export function createPicker(config) {
       when = end > start ? fullDate.formatRange(start, end) : fullDate.format(start);
     }
     $("destination-details").textContent = (names || "Whole Group") + " · " + when;
-    $("change-destination").focus();
+    change.focus();
   }
 
   function showChooser() {
@@ -93,10 +123,10 @@ export function createPicker(config) {
     field.focus();
   }
 
-  $("change-destination").onclick = showChooser;
+  change.onclick = showChooser;
 
   let eventRequest;
-  async function loadEvents() {
+  async function loadEvents(linkedId) {
     const year = eventYear.valueAsNumber;
     if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) return;
     list.replaceChildren();
@@ -122,6 +152,11 @@ export function createPicker(config) {
     }
     if (request !== eventRequest) return;
     renderEvents(data.events, year);
+    if (linkedId) {
+      const event = data.events.find((event) => event.id === linkedId);
+      if (event) showSummary({ ...event, year });
+      else $("notice").textContent = "This event isn't available. Choose another event.";
+    }
   }
 
   function eventRow(event, start) {
@@ -164,7 +199,7 @@ export function createPicker(config) {
     status.textContent = list.hidden ? "No events found." : "";
   }
 
-  eventYear.onchange = loadEvents;
+  eventYear.onchange = () => loadEvents();
   $("search").oninput = $("event-month").onchange = () => {
     if (list.childElementCount) filterEvents();
   };
@@ -294,6 +329,49 @@ export function createPicker(config) {
     }
     panel.hidden = !matchingEvents.childElementCount;
     matchStatus.textContent = "Select an existing event";
+  }
+
+  share.onclick = async () => {
+    if (share.ariaDisabled === "true") return;
+    const destination = selected;
+    const url = new URL("/photos/", location.origin);
+    share.ariaDisabled = "true";
+    linkStatus.role = "status";
+    linkStatus.textContent = "";
+    try {
+      const { album, id, year } = destination;
+      const params = album
+        ? { album: (await api("/api/album-links", album)).id }
+        : { event: id, year };
+      if (selected !== destination) return;
+      url.search = new URLSearchParams(params);
+      await shareLink(url.href, destination);
+    } catch (error) {
+      if (selected === destination) {
+        linkStatus.role = "alert";
+        linkStatus.textContent = error.message;
+      }
+    } finally {
+      share.ariaDisabled = "false";
+    }
+  };
+
+  async function shareLink(url, destination) {
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Upload photos", url });
+        return;
+      } catch (error) {
+        if (error.name === "AbortError") return;
+      }
+    }
+    if (selected !== destination) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      if (selected === destination) linkStatus.textContent = "Link copied";
+    } catch {
+      if (selected === destination) window.prompt("Copy this upload link", url);
+    }
   }
 
   return {

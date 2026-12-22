@@ -26,13 +26,7 @@
       </header>
       <h1 id="upload-heading" tabindex="-1">Upload photos</h1>
       <section>
-        <div id="destination-summary" hidden>
-          <div>
-            <h2 id="destination-title"></h2>
-            <span class="muted" id="destination-details"></span>
-          </div>
-          <button type="button" class="text-button" id="change-destination" aria-controls="destination-chooser" aria-describedby="destination-title destination-details">Change</button>
-        </div>
+        <div id="notice" role="alert"></div>
         <fieldset id="destination-chooser">
           <legend><h2>Choose an event</h2></legend>
           <div class="album-switch" role="radiogroup" aria-label="Photo destination">
@@ -83,6 +77,17 @@
             <button id="confirm-event" class="text-button" type="button" disabled>Confirm event</button>
           </div>
         </fieldset>
+        <div id="destination-summary" hidden>
+          <div>
+            <h2 id="destination-title"></h2>
+            <span class="muted" id="destination-details"></span>
+          </div>
+          <div class="destination-actions">
+            <button id="share-upload" class="text-button" type="button" hidden>Share</button>
+            <button type="button" class="text-button" id="change-destination" aria-controls="destination-chooser" aria-describedby="destination-title destination-details">Change</button>
+          </div>
+        </div>
+        <div id="link-status" role="status"></div>
         <div id="event-warning" role="alert"></div>
       </section>
     </div>
