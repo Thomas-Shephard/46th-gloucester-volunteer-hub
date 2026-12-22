@@ -412,7 +412,8 @@ class EventMatchingTests(UploadTestCase):
             clock.now.return_value = datetime(2024, 7, 1, tzinfo=UTC)
             (choice,) = self.client.get("/api/events?year=2024").json()["events"]
             self.assertEqual(choice["title"], event.title)
-            self.assertEqual(datetime.fromisoformat(choice["startsAt"]), event.startsAt)
+            self.assertEqual(choice["startsAt"], "2024-07-02T10:00:00+00:00")
+            self.assertIsNone(choice["endsAt"])
             self.assertEqual(self.client.get("/api/album-matches?day=2024-07-01").json(), {"matches": []})
 
     def test_browsing_and_matching_prefer_scoutworks_over_linked_albums(self):
@@ -420,7 +421,7 @@ class EventMatchingTests(UploadTestCase):
             id="camp",
             title="Camp",
             startsAt="2024-06-30T23:00:00Z",
-            endsAt=None,
+            endsAt="2024-07-01T12:00:00+01:00",
             sections=[Section(name="Cubs")],
         )
         folders = {
@@ -440,6 +441,9 @@ class EventMatchingTests(UploadTestCase):
                 patch.object(drive, "event_folders", return_value=folders),
             ):
                 choices = self.client.get(url).json()[field]
+                self.assertEqual(
+                    [item["endsAt"] for item in choices if "endsAt" in item], ["2024-07-01T12:00:00+01:00"]
+                )
                 self.assertEqual(
                     [
                         (item.get("id"), item["title"], item["sections"], item["folder_url"])

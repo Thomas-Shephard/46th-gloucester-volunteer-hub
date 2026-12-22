@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import date as CalendarDate
 from datetime import datetime, timedelta
 from os.path import splitext
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator, model_validator
@@ -281,11 +281,16 @@ async def event_choices(
 
 
 @router.get("/events")
-async def events(request: Request, year: scoutworks.EventYear):
+async def events(request: Request, year: scoutworks.EventYear) -> dict[str, list[Any]]:
     if not uploads.enabled(request):
         return {"events": await scoutworks.events_for(year, request)}
     choices = await event_choices(request, (year,))
     choices.sort(key=lambda item: item["startsAt"], reverse=True)
+    # Keep UTC as +00:00 when FastAPI serialises the response through Pydantic.
+    for choice in choices:
+        choice["startsAt"] = choice["startsAt"].isoformat()
+        if choice.get("endsAt"):
+            choice["endsAt"] = choice["endsAt"].isoformat()
     return {"events": choices}
 
 
