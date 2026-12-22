@@ -131,20 +131,21 @@ class PhotoTests(BrowserTestCase):
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [refreshed]}))
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [saved]}), times=1)
 
-        def check_refresh(panel):
+        def check_refresh(panel, focus_target):
             row = self.page.locator(panel).get_by_role("button")
             expect(row).to_contain_text("Walk")
             self.page.clock.fast_forward(61 * 60 * 1000)
-            row.click()
+            row.press("Enter")
             expect(row).to_contain_text("Hill walk")
+            expect(self.page.locator(focus_target)).to_be_focused()
             expect(self.page.locator("#destination-summary")).to_be_hidden()
 
         self.page.goto("/photos/")
-        check_refresh("#events")
+        check_refresh("#events", "#search")
         self.page.get_by_role("radio", name="New event").check()
         self.page.get_by_label("Cubs", exact=True).check()
         self.page.locator("#album-date").fill("2024-06-01")
-        check_refresh("#matching-events")
+        check_refresh("#matching-events", "#album-name")
 
     def test_year_only_matches_offer_existing_and_separate_events(self):
         match = {

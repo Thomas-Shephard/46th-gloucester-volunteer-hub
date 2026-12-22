@@ -73,7 +73,7 @@ export function createPicker(config, onChange) {
   }
 
   function showSummary(choice, request) {
-    if (choice.existing && Date.now() >= request.refreshAt) return showMode();
+    if (choice.existing && Date.now() >= request.refreshAt) return showChooser();
     touched.clear();
     selectDestination(choice);
     $("destination-summary").hidden = false;
@@ -91,17 +91,15 @@ export function createPicker(config, onChange) {
     $("change-destination").focus();
   }
 
-  $("change-destination").onclick = () => {
+  function showChooser() {
     $("destination-summary").hidden = true;
     $("destination-chooser").hidden = false;
-    if ($("choose-new").checked) {
-      editAlbum();
-      albumName.focus();
-    } else {
-      loadEvents();
-      $("search").focus();
-    }
-  };
+    showMode();
+    const field = newAlbumPanel.hidden ? $("search") : albumName;
+    field.focus();
+  }
+
+  $("change-destination").onclick = showChooser;
 
   let eventRequest;
   async function loadEvents() {
