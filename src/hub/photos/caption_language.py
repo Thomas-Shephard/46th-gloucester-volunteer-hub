@@ -46,7 +46,5 @@ def filename_label(text: str) -> str | None:
     words = text.split()
     if not 2 <= len(words) <= 5 or EXCLUDED.intersection(words):
         return None
-    if set(words) <= {"young", "person", "people", "and"}:
-        return None
     label = "-".join(REPLACEMENTS.get(word, word) for word in words)
     return label if len(label) <= 80 else None
