@@ -162,6 +162,8 @@ async def record_attempt(
     album_id: str,
     pending_name: str,
     owner: str,
+    sha256: str,
+    size: int,
 ) -> None:
     row = await query(
         request,
@@ -174,6 +176,7 @@ async def record_attempt(
                sha256, original_sha256, stored_size
         FROM photos
         WHERE root_id = ?2 AND file_id = ?3 AND reservation_owner = ?7
+          AND sha256 = ?8 AND stored_size = ?9
         RETURNING token
         """,
         token,
@@ -183,6 +186,8 @@ async def record_attempt(
         album_id,
         pending_name,
         owner,
+        sha256,
+        size,
     )
     if not row:
         raise HTTPException(409, "This photo is no longer reserved. Please retry the upload.")

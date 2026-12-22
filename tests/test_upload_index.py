@@ -13,10 +13,10 @@ from src.hub.photos import upload_index as idx
 class UploadIndexTests(IndexTestCase):
     async def test_confirmation_clears_only_attempts_for_that_photo(self):
         await idx.reserve_photo(self.request, ROOT, "hash", "file", "owner", size=10)
-        first = await self.begin_upload("file")
-        await self.begin_upload("file")
+        first = await self.begin_upload("file", "hash", 10)
+        await self.begin_upload("file", "hash", 10)
         await idx.reserve_photo(self.request, ROOT, "other", "another-file", "owner", size=10)
-        other = await self.begin_upload("another-file")
+        other = await self.begin_upload("another-file", "other", 10)
 
         await idx.confirm_upload(self.request, ROOT, "hash", "file", first, 10, "folder")
 
@@ -34,11 +34,17 @@ class UploadIndexTests(IndexTestCase):
         self.db.execute("UPDATE photos SET expires_at = 0")
         self.assertEqual(await claim("b"), "a-id")
         await idx.confirm_upload(
-            self.request, ROOT, "hash", "a-id", await self.begin_upload("a-id", owner="b"), 10, "folder"
+            self.request,
+            ROOT,
+            "hash",
+            "a-id",
+            await self.begin_upload("a-id", "hash", 10, owner="b"),
+            10,
+            "folder",
         )
         self.assertIsNone(await claim("b"))
         with self.assertRaises(HTTPException) as error:
-            await self.begin_upload("a-id", owner="b")
+            await self.begin_upload("a-id", "hash", 10, owner="b")
         self.assertEqual(error.exception.status_code, 409)
 
     async def test_original_and_compressed_uploads_cannot_reserve_the_same_photo(self):
@@ -49,7 +55,7 @@ class UploadIndexTests(IndexTestCase):
 
     async def test_failed_caption_scheduling_rolls_back_verification(self):
         await idx.reserve_photo(self.request, ROOT, "hash", "file", "owner", size=10)
-        token = await self.begin_upload("file")
+        token = await self.begin_upload("file", "hash", 10)
         self.db.execute("UPDATE upload_attempts SET pending_name = 'Camp.jpg'")
         self.db.execute("""
             CREATE TRIGGER fail_caption BEFORE INSERT ON caption_jobs
@@ -65,11 +71,11 @@ class UploadIndexTests(IndexTestCase):
 
     async def test_confirmation_restores_the_winning_original_when_stored_bytes_match(self):
         await idx.reserve_photo(self.request, ROOT, "same", "file", "a", "original-a", 10)
-        token = await self.begin_upload("file", owner="a")
+        token = await self.begin_upload("file", "same", 10, owner="a")
         self.db.execute("UPDATE photos SET expires_at = 0")
         await idx.reserve_photo(self.request, ROOT, "same", "file", "b", "original-b", 10)
         with self.assertRaises(HTTPException):
-            await self.begin_upload("file", owner="a")
+            await self.begin_upload("file", "same", 10, owner="a")
         await idx.confirm_upload(self.request, ROOT, "same", "file", token, 10, "folder")
         self.assertEqual(self.db.execute("SELECT original_sha256 FROM photos").fetchone()[0], "original-a")
 
