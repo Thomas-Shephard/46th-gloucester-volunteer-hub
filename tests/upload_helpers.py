@@ -50,9 +50,7 @@ class IndexTestCase(unittest.IsolatedAsyncioTestCase):
     async def begin_upload(self, file_id, folder="folder", owner="owner"):
         self.request.state.session = SimpleNamespace(user=SimpleNamespace(email="leader@example.org"))
         token = secrets.token_hex(16)
-        await upload_index.record_attempt(
-            self.request, token, ROOT, file_id, folder, "https://example.test", 600, "", owner
-        )
+        await upload_index.record_attempt(self.request, token, ROOT, file_id, folder, "", owner)
         return token
 
 

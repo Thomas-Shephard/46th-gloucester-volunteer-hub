@@ -20,11 +20,6 @@ async def require_index(request: Request, root_id: str) -> None:
 async def prepare_batch(request: Request, root_id: str) -> None:
     await require_index(request, root_id)
     await query(request, "DELETE FROM batch_positions WHERE expires_at <= unixepoch()")
-    # A completed Drive transfer can still need attribution after its recovery URL expires.
-    await query(
-        request,
-        "UPDATE upload_attempts SET upload_url = NULL, expires_at = NULL WHERE expires_at <= unixepoch()",
-    )
 
 
 async def find_folder(request: Request, root_id: str, slot: str) -> str | None:
@@ -165,8 +160,6 @@ async def record_attempt(
     root_id: str,
     file_id: str,
     album_id: str,
-    upload_url: str,
-    lifetime: int,
     pending_name: str,
     owner: str,
 ) -> None:
@@ -174,13 +167,13 @@ async def record_attempt(
         request,
         """
         INSERT INTO upload_attempts (
-            token, root_id, file_id, email, album_id, upload_url, expires_at, pending_name,
+            token, root_id, file_id, email, album_id, pending_name,
             sha256, original_sha256, stored_size
         )
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, unixepoch() + ?7, nullif(?8, ''),
+        SELECT ?1, ?2, ?3, ?4, ?5, nullif(?6, ''),
                sha256, original_sha256, stored_size
         FROM photos
-        WHERE root_id = ?2 AND file_id = ?3 AND reservation_owner = ?9
+        WHERE root_id = ?2 AND file_id = ?3 AND reservation_owner = ?7
         RETURNING token
         """,
         token,
@@ -188,31 +181,11 @@ async def record_attempt(
         file_id,
         request.state.session.user.email,
         album_id,
-        upload_url,
-        lifetime,
         pending_name,
         owner,
     )
     if not row:
         raise HTTPException(409, "This photo is no longer reserved. Please retry the upload.")
-
-
-async def pending_upload_url(request: Request, token: str, root_id: str, file_id: str, album_id: str) -> str:
-    row = await query(
-        request,
-        """
-        SELECT upload_url FROM upload_attempts
-        WHERE token = ? AND root_id = ? AND file_id = ? AND album_id = ?
-          AND expires_at > unixepoch()
-        """,
-        token,
-        root_id,
-        file_id,
-        album_id,
-    )
-    if not row:
-        raise HTTPException(409, "This upload is no longer pending. Check Drive before starting again.")
-    return row["upload_url"]
 
 
 async def confirm_upload(

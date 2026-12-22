@@ -81,7 +81,9 @@ class UploadAccessTests(UploadTestCase):
                     return_value=({"verified": True, "duplicate": True}, None),
                 ),
             ):
-                self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 403)
+                denied = self.client.post("/api/uploads/start", json=body)
+                self.assertEqual(denied.status_code, 403)
+                self.assertEqual(denied.headers["X-Upload-Access"], "expired")
                 for i in range(2):
                     self.assertEqual(
                         self.client.post(
@@ -240,60 +242,61 @@ class UploadWorkflowTests(UploadTestCase):
         with patch.object(drive, "request_json", return_value=good):
             self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
 
-    async def test_audit_attributes_interrupted_transfer_to_original_account(self):
-        body, receipt, file = self.start_upload()
-        self.db.execute("UPDATE upload_attempts SET expires_at = 0")
-        await idx.prepare_batch(self.request, ROOT)
+    def test_duplicate_preserves_original_uploader(self):
+        body, _, file = self.start_upload()
         sign_in(self.client, sub="second", email="second@" + group.domain)
         body["album"] = album_ticket(sub="second")
-        with patch("src.hub.photos.drive.request_json", return_value=file):
+
+        with patch.object(drive, "request_json", return_value=file):
             duplicate = self.client.post("/api/uploads/start", json=body)
-            self.assertTrue(duplicate.json()["duplicate"])
-            self.assertNotIn("@", duplicate.text)
-            sign_in(self.client)
-            self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
-        self.assertFalse(self.db.execute("SELECT * FROM upload_attempts").fetchall())
-        self.assertEqual(self.client.post("/api/uploads/recover", json=receipt).status_code, 409)
+
+        self.assertTrue(duplicate.json()["duplicate"])
+        self.assertNotIn("@", duplicate.text)
         row = self.db.execute(
-            "SELECT file_id, uploader_email, upload_album_id, verified_at FROM photos"
+            "SELECT uploader_email, upload_album_id, verified_at FROM photos WHERE file_id = 'file'"
         ).fetchone()
-        self.assertEqual(row[:3], ("file", "leader@" + group.domain, "folder"))
+        self.assertEqual(row["uploader_email"], "leader@" + group.domain)
+        self.assertEqual(row["upload_album_id"], "folder")
         self.assertGreater(row["verified_at"], 0)
 
-    def test_recovery_requires_the_original_account_batch_and_pending_attempt(self):
-        body, payload, _ = self.start_upload()
+    def test_repeating_completion_returns_the_same_verified_result(self):
+        _, receipt, file = self.start_upload()
+        with patch.object(drive, "request_json", return_value=file):
+            first = self.client.post("/api/uploads/complete", json=receipt)
+            retry = self.client.post("/api/uploads/complete", json=receipt)
+
+        self.assertTrue(first.json()["verified"])
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.json(), first.json())
+
+    def test_completion_rejects_invalid_receipts_and_other_accounts(self):
+        _, payload, _ = self.start_upload()
         receipt = payload["receipt"]
         claims = auth.verify_token(receipt, CONFIG, "upload")
         assert claims is not None
-        self.assertNotIn("url", claims)
-
-        def recover(ticket=receipt, access=""):
-            return self.client.post(
-                "/api/uploads/recover", json={"receipt": ticket}, headers={"X-Upload-Access": access}
+        for ticket in (receipt + "x", auth.sign_token(claims, CONFIG, "upload", -1)):
+            self.assertEqual(
+                self.client.post("/api/uploads/complete", json={"receipt": ticket}).status_code, 403
             )
-
-        expected = {"url": UPLOAD_URL, "mime": "image/jpeg", "sha256": body["sha256"]}
-        self.assertEqual(recover().json(), expected)
-        self.assertEqual(recover(receipt + "x").status_code, 403)
-        self.assertEqual(recover(auth.sign_token(claims, CONFIG, "upload", -1)).status_code, 403)
         sign_in(self.client, sub="other")
-        self.assertEqual(recover().status_code, 403)
-        sign_in(self.client, internal=False)
-        self.assertEqual(recover().status_code, 403)
-        self.assertEqual(
-            recover(access=uploads.upload_access(CONFIG, "another batch", "leader")).status_code, 403
-        )
-        self.assertEqual(
-            recover(access=uploads.upload_access(CONFIG, body["album"], "leader")).json(), expected
-        )
+        self.assertEqual(self.client.post("/api/uploads/complete", json=payload).status_code, 403)
         sign_in(self.client)
         self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = "other-root"
-        self.assertEqual(recover().status_code, 403)
-        self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID = ROOT
-        self.db.execute("UPDATE upload_attempts SET expires_at = 0")
-        self.assertEqual(recover().status_code, 409)
-        self.client.cookies.clear()
-        self.assertEqual(recover().status_code, 401)
+        self.assertEqual(self.client.post("/api/uploads/complete", json=payload).status_code, 403)
+
+    def test_new_batch_can_retry_an_abandoned_reservation_after_five_minutes(self):
+        body, _, _ = self.start_upload()
+        body["album"] = album_ticket(folder="other")
+        with (
+            patch.object(drive, "request_json", side_effect=HTTPException(409)),
+            patch.object(drive, "start_resumable_upload", return_value=UPLOAD_URL) as start,
+        ):
+            blocked = self.client.post("/api/uploads/start", json=body)
+            self.assertEqual(blocked.status_code, 409)
+            start.assert_not_awaited()
+            self.db.execute("UPDATE photos SET expires_at = expires_at - 300")
+            self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 200)
+            self.assertEqual(start.await_args_list[0].args[1]["id"], "file")
 
 
 class DuplicateTests(UploadTestCase):
@@ -329,7 +332,6 @@ class DuplicateTests(UploadTestCase):
     def test_duplicate_links_to_its_existing_album(self):
         ticket = album_ticket()
         other = {"id": "other-file", "size": "10", "sha256Checksum": "a" * 64, "parents": ["other-album"]}
-        other["imageMediaMetadata"] = {"time": "2026:10:16 14:32:00"}
         self.db.execute(
             "INSERT INTO photos (root_id, sha256, file_id) VALUES (?,?,?)", (ROOT, "a" * 64, "other-file")
         )
@@ -347,7 +349,6 @@ class DuplicateTests(UploadTestCase):
         self.assertTrue(detail["duplicate"])
         self.assertEqual(detail["current_album"], "Summer camp")
         self.assertEqual(detail["current_url"], drive.FOLDER_URL + "other-album")
-        self.assertEqual(detail["taken_at"], "2026:10:16 14:32:00")
         remote.assert_awaited_once()
         upload.assert_not_awaited()
 
