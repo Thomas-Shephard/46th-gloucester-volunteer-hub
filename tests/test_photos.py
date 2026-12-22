@@ -60,18 +60,29 @@ class PhotoTests(BrowserTestCase):
 
     def test_event_filters_use_london_dates(self):
         self.page.goto("/photos/")
-        self.page.locator(".event").click()
-        self.page.get_by_role("button", name="Change").click()
-        search = self.page.locator("#search")
-        search.fill("cubs")
+        self.page.locator("#search").fill("cubs")
         self.page.locator("#event-month").select_option("07")
         expect(self.page.locator(".event-info")).to_contain_text("1 \u2013 3 Jul")
-        expect(self.page.locator(".event")).to_have_attribute("aria-current", "true")
         self.page.locator("#event-month").select_option("06")
         expect(self.page.locator(".event")).to_be_hidden()
-        expect(self.page.locator(".event")).not_to_have_attribute("aria-current", "true")
 
-    def test_saved_event_can_be_filtered_and_deselected(self):
+    def test_change_clears_the_event_warning_and_keeps_filters(self):
+        self.page.clock.install(time="2024-06-01T12:00:00Z")
+        self.page.goto("/photos/")
+        search = self.page.locator("#search")
+        search.fill("camp")
+        month = self.page.locator("#event-month")
+        month.select_option("07")
+        self.page.locator(".event").click()
+        warning = self.page.locator("#event-warning")
+        expect(warning).to_contain_text("1 July 2024")
+        self.page.get_by_role("button", name="Change").click()
+        expect(warning).to_be_empty()
+        expect(search).to_be_focused()
+        expect(search).to_have_value("camp")
+        expect(month).to_have_value("07")
+
+    def test_saved_event_can_be_filtered_and_reselected(self):
         saved = {
             "existing": "ticket",
             "title": "Hill walk",
@@ -81,7 +92,6 @@ class PhotoTests(BrowserTestCase):
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT, saved]}))
         self.page.goto("/photos/")
         walk = self.page.get_by_role("button", name="1 Jun Hill walk Scouts")
-        expect(walk).not_to_have_attribute("aria-current", "true")
         self.page.locator("#search").fill("scouts")
         walk.click()
         expect(self.page.locator("#destination-title")).to_have_text("Hill walk")
@@ -92,8 +102,8 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#events")).to_be_hidden()
         expect(self.page.locator("#events-status")).to_have_text("No events found.")
         self.page.locator("#event-month").select_option("06")
-        expect(walk).to_be_visible()
-        expect(walk).not_to_have_attribute("aria-current", "true")
+        walk.click()
+        expect(self.page.locator("#destination-summary")).to_be_visible()
 
     def test_year_only_matches_offer_existing_and_separate_events(self):
         match = {
@@ -135,6 +145,22 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("combobox", name="Year")).to_have_value("1996")
         self.page.get_by_label("Cubs", exact=True).uncheck()
         expect(panel).to_be_hidden()
+
+    def test_back_keeps_a_dated_event_in_date_mode(self):
+        self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": []}))
+        self.page.goto("/photos/")
+        self.page.get_by_role("radio", name="New event").check()
+        cubs = self.page.get_by_label("Cubs", exact=True)
+        cubs.check()
+        date = self.page.get_by_label("Start date")
+        date.fill("2000-03-03")
+        self.page.get_by_role("link", name="Volunteer Hub").click()
+        self.page.go_back()
+        self.page.get_by_role("radio", name="New event").check()
+        expect(self.page.get_by_label("I only know the year")).not_to_be_checked()
+        cubs.check()
+        expect(date).to_be_visible()
+        expect(date).to_have_value("2000-03-03")
 
     def test_year_only_switch_puts_the_year_next_in_tab_order(self):
         self.page.goto("/photos/")

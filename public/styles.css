@@ -491,10 +491,6 @@ input[type="checkbox"] {
 .event:hover {
   background: #f4f9fc;
 }
-.event[aria-current="true"] {
-  background: var(--selected);
-  box-shadow: inset 3px 0 var(--accent);
-}
 .event-date {
   flex: 0 0 34px;
   text-align: center;

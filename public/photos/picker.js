@@ -54,7 +54,6 @@ export function createPicker(config, onChange) {
   }
 
   function selectDestination(choice) {
-    list.querySelector("[aria-current]")?.removeAttribute("aria-current");
     selected = choice;
     const newAlbum = $("choose-new").checked;
     if (!newAlbum) {
@@ -91,6 +90,7 @@ export function createPicker(config, onChange) {
       editAlbum();
       albumName.focus();
     } else {
+      selectDestination(null);
       $("search").focus();
     }
   };
@@ -149,10 +149,7 @@ export function createPicker(config, onChange) {
       const button = eventRow(event, start);
       button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
-      button.onclick = () => {
-        showSummary({ ...event, year });
-        button.setAttribute("aria-current", "true");
-      };
+      button.onclick = () => showSummary({ ...event, year });
       list.append(button);
     }
     filterEvents();
@@ -164,7 +161,6 @@ export function createPicker(config, onChange) {
     for (const button of list.children) {
       button.hidden = (!!month && button.dataset.month !== month) || !button.dataset.search.includes(query);
     }
-    if (list.querySelector('[hidden][aria-current="true"]')) selectDestination(null);
     list.hidden = !list.querySelector(".event:not([hidden])");
     status.textContent = list.hidden ? "No events found." : "";
   }
