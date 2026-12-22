@@ -128,6 +128,7 @@ class UploadBatchTests(unittest.TestCase):
             {"name": "../camp.jpg", "size": 1},
             {"name": "..jpg", "size": 1},
             {"name": "notes.svg", "size": 1},
+            {"name": "camp.webp", "size": 1},
             {"name": "photo.jpg", "size": 0},
             {"name": "photo.jpg", "size": 25 * 1024 * 1024 + 1},
         ]:
@@ -226,7 +227,7 @@ class UploadBatchTests(unittest.TestCase):
         data = auth.verify_token(response.json()["album"], CONFIG, "album")
         assert data is not None
         self.assertEqual(
-            uploads.upload_name(data, "IMG.JPG", 0, "roasting campfire marshmallows"),
+            uploads.upload_name(data, 0, "roasting campfire marshmallows"),
             "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
         )
 
@@ -237,7 +238,7 @@ class UploadBatchTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 data = auth.verify_token(response.json()["album"], CONFIG, "album")
                 assert data is not None
-                self.assertEqual(uploads.upload_name(data, "a.jpg", 0, ""), f"{stamp}_Woodland-walk_001.jpg")
+                self.assertEqual(uploads.upload_name(data, 0, ""), f"{stamp}_Woodland-walk_001.jpg")
 
 
 class AlbumLinkTests(UploadTestCase):
