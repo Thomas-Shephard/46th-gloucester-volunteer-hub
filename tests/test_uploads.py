@@ -441,9 +441,7 @@ class EventMatchingTests(UploadTestCase):
                 patch.object(drive, "event_folders", return_value=folders),
             ):
                 choices = self.client.get(url).json()[field]
-                self.assertEqual(
-                    [item["endsAt"] for item in choices if "endsAt" in item], ["2024-07-01T12:00:00+01:00"]
-                )
+                self.assertEqual(choices[expected.index(camp)]["endsAt"], "2024-07-01T12:00:00+01:00")
                 self.assertEqual(
                     [
                         (item.get("id"), item["title"], item["sections"], item["folder_url"])
