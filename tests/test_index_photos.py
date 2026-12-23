@@ -102,7 +102,7 @@ class SeedTests(IndexTestCase):
             "appProperties": {"originalSha256": "b" * 64},
         }
         pages = [
-            {**folder, "id": ROOT},
+            {**folder, "id": ROOT, "driveId": "parent-drive"},
             {"files": [folder], "nextPageToken": "next"},
             {"files": []},
             {"files": [photo]},
