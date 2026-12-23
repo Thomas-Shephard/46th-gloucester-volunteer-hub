@@ -693,7 +693,7 @@ class PhotoTests(BrowserTestCase):
         jpeg = transfer.value.post_data_buffer
         assert converted is not None and jpeg is not None
         self.assertEqual(transfer.value.method, "PUT")
-        self.assertEqual(converted["photo"], {"name": "camp.jpg", "size": len(jpeg)})
+        self.assertEqual(converted["size"], len(jpeg))
         self.assertEqual(converted["original_sha256"], hashlib.sha256(source).hexdigest())
         self.assertEqual(converted["sha256"], hashlib.sha256(jpeg).hexdigest())
         self.assert_capture_metadata(jpeg)
@@ -820,9 +820,7 @@ class PhotoTests(BrowserTestCase):
         with self.page.expect_request("/api/uploads/batch") as batch:
             self.upload.click()
         album = {"name": "Walk", "sections": ["Cubs"], "date": "2024-06-01", "year": 2024}
-        self.assertEqual(
-            batch.value.post_data_json, {"album": album, "photos": [{"name": "walk.png", "size": len(PNG)}]}
-        )
+        self.assertEqual(batch.value.post_data_json, {"album": album, "count": 1})
         expect(self.photos_heading).to_have_text("1 photo uploaded")
         expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_enabled()
 
@@ -1005,13 +1003,13 @@ class PhotoTests(BrowserTestCase):
         with self.page.expect_request("**/api/uploads/batch*") as batch:
             self.upload.click()
         self.assertEqual(batch.value.url, "https://hub.test/api/uploads/batch?event_year=2024")
-        self.assertEqual(
-            batch.value.post_data_json,
-            {"event_id": EVENT["id"], "photos": [{"name": "walk.png", "size": len(PNG)}]},
-        )
+        self.assertEqual(batch.value.post_data_json, {"event_id": EVENT["id"], "count": 1})
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         expect(self.page.get_by_role("img", name="copy.png: duplicate")).to_be_visible()
         self.assertEqual(len(starts), 1)
+        self.assertEqual(
+            set(starts[0].post_data_json), {"album", "index", "size", "sha256", "original_sha256"}
+        )
         self.page.route(
             "**/api/uploads/batch*",
             lambda r: r.fulfill(json={"album": "second", "access": "fresh", "folder_url": FOLDER_URL}),
@@ -1019,9 +1017,7 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_label("Add more").set_input_files([PHOTO, OTHER_PHOTO])
         with self.page.expect_request("**/api/uploads/batch*") as second:
             self.upload.click()
-        body = second.value.post_data_json
-        assert body is not None
-        self.assertEqual(len(body["photos"]), 2)
+        self.assertEqual(second.value.post_data_json, {"event_id": EVENT["id"], "count": 2})
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         self.assertEqual([r.post_data_json["album"] for r in starts], ["ticket", "second", "second"])
         self.assertEqual([r.headers.get("x-upload-access") for r in starts], ["access", "fresh", "fresh"])

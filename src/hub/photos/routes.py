@@ -3,7 +3,6 @@ import re
 from collections.abc import Sequence
 from datetime import date as CalendarDate
 from datetime import datetime, timedelta
-from os.path import splitext
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -20,20 +19,6 @@ MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_FILES = 200
 INVALID_FOLDER_CHARS = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
 Ticket = Annotated[str, Body(embed=True, min_length=1, max_length=4096)]
-
-
-class Photo(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    size: int = Field(gt=0, le=MAX_FILE_BYTES, strict=True)
-
-    @field_validator("name")
-    @classmethod
-    def photo_name(cls, value: str) -> str:
-        if any(ord(c) < 32 or c in "/\\" for c in value):
-            raise ValueError("Use a file name, not a path")
-        if splitext(value)[1].lower() not in uploads.INPUT_EXTENSIONS:
-            raise ValueError("Choose JPEG, PNG, HEIC or HEIF photos")
-        return value
 
 
 class NewAlbum(BaseModel):
@@ -77,7 +62,7 @@ class UploadBatch(BaseModel):
     event_id: str | None = Field(default=None, min_length=1, max_length=100)
     album: NewAlbum | None = None
     existing: str | None = Field(default=None, min_length=1, max_length=4096)
-    photos: list[Photo] = Field(min_length=1, max_length=MAX_FILES)
+    count: int = Field(gt=0, le=MAX_FILES, strict=True)
 
     @model_validator(mode="after")
     def destination_required(self):
@@ -88,7 +73,7 @@ class UploadBatch(BaseModel):
 
 class StartUpload(BaseModel):
     album: str = Field(min_length=1, max_length=4096)
-    photo: Photo
+    size: int = Field(gt=0, le=MAX_FILE_BYTES, strict=True)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     original_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     index: int = Field(ge=0, lt=MAX_FILES, strict=True)
@@ -314,8 +299,7 @@ async def create_upload_batch(
     root = binding(request, "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     await uploads.check_membership(request)
     folder, prefix = await resolve_destination(request, batch, event_year, root)
-    count = len(batch.photos)
-    first = await upload_index.reserve_numbers(request, root, folder, count)
+    first = await upload_index.reserve_numbers(request, root, folder, batch.count)
     ticket = auth.sign_token(
         {
             "sub": user.sub,
@@ -323,7 +307,7 @@ async def create_upload_batch(
             "folder": folder,
             "prefix": prefix,
             "first": first,
-            "count": count,
+            "count": batch.count,
         },
         config,
         "album",

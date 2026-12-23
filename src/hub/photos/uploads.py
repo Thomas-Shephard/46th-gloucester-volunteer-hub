@@ -155,22 +155,19 @@ def upload_name(album, index):
 
 
 async def start_file(request, body):
-    photo = body.photo
     config, album_data = read_ticket(request, body.album, "album")
     root_id = album_data["root"]
     batch = hashlib.sha256(body.album.encode()).hexdigest()
     check_upload_access(request, config, album_data["sub"], batch)
     if body.index >= album_data["count"]:
         raise HTTPException(422, "Photo is outside this batch.")
-    if not photo.name.endswith(".jpg"):
-        raise HTTPException(422, "The converted photo must have a .jpg extension.")
     owner = f"{batch}:{body.index}"
     await upload_index.claim_position(
         request, root_id, owner, body.original_sha256 or body.sha256, album_data["exp"]
     )
     await drive.verify_folder(request, album_data["folder"])
     file_id = await find_or_reserve_photo(
-        request, album_data, body.sha256, photo.size, owner, body.original_sha256
+        request, album_data, body.sha256, body.size, owner, body.original_sha256
     )
     if file_id is None:
         return {"verified": True, "duplicate": True}
@@ -188,7 +185,7 @@ async def start_file(request, body):
             "parents": [album_data["folder"]],
             "appProperties": properties,
         },
-        photo.size,
+        body.size,
         config.app_origin,
     )
     await upload_index.record_attempt(
@@ -200,7 +197,7 @@ async def start_file(request, body):
         name if captions.enabled(request) else "",
         owner,
         body.sha256,
-        photo.size,
+        body.size,
     )
     receipt = auth.sign_token(
         {
@@ -208,14 +205,14 @@ async def start_file(request, body):
             "root": root_id,
             "folder": album_data["folder"],
             "id": file_id,
-            "size": photo.size,
+            "size": body.size,
             "sha256": body.sha256,
         },
         config,
         "upload",
         TICKET_SECONDS,
     )
-    return {"url": location, "receipt": receipt, "name": name}
+    return {"url": location, "receipt": receipt}
 
 
 async def complete(request, receipt):
