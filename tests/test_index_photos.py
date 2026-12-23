@@ -1,35 +1,47 @@
-import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from upload_helpers import ROOT, IndexTestCase
 
-from src.hub import google, http
 from src.hub.photos import drive, upload_index
-from tools import index_drive
+from tools import index_photos
 
 
-class ScanTests(unittest.IsolatedAsyncioTestCase):
-    async def test_index_uses_metadata_only_and_rejects_duplicate_checksums(self):
-        file = {"id": "one", "mimeType": "image/jpeg", "sha256Checksum": "a" * 64}
-
-        body = json.dumps({"files": [file, {**file, "id": "two"}]}).encode()
+class ScanTests(unittest.TestCase):
+    def test_index_requests_read_only_metadata(self):
+        env = {
+            "GOOGLE_DRIVE_PHOTO_ARCHIVE_ID": ROOT,
+            "GOOGLE_SERVICE_ACCOUNT_EMAIL": "test@example.org",
+            "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY": "test",
+        }
         with (
-            patch.object(google, "access_token", return_value="test") as token,
-            patch.object(http, "request", return_value=http.HttpResponse(200, body)) as get,
+            patch.dict(os.environ, env),
+            patch.object(index_photos.Credentials, "from_service_account_info") as credentials,
+            patch.object(index_photos.AuthorizedSession, "get", return_value=Mock(status_code=403)),
+            self.assertRaisesRegex(SystemExit, "HTTP 403"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "Duplicate"):
-                await index_drive.list_photos(None, "root")
-            self.assertTrue(get.await_args_list[0].args[0].startswith(drive.API + "files?"))
-            self.assertEqual(get.await_args_list[0].kwargs["headers"]["Authorization"], "Bearer test")
-            self.assertEqual(
-                token.await_args_list[-1].args[1], "https://www.googleapis.com/auth/drive.metadata.readonly"
-            )
+            index_photos.main()
+        self.assertEqual(
+            credentials.call_args.kwargs["scopes"],
+            ["https://www.googleapis.com/auth/drive.metadata.readonly"],
+        )
 
-    async def test_incomplete_scans_fail_before_creating_an_index(self):
+    def test_duplicate_checksums_stop_the_scan(self):
+        photo = {"id": "one", "mimeType": "image/jpeg", "sha256Checksum": "a" * 64}
+        session = Mock()
+        response = session.get.return_value
+        response.status_code = 200
+        response.json.return_value = {"files": [photo, {**photo, "id": "two"}]}
+
+        with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+            index_photos.list_photos(session, ROOT)
+        self.assertEqual(session.get.call_args.args[0], drive.API + "files")
+
+    def test_incomplete_scans_fail_before_creating_an_index(self):
         for page in (
             {"files": [], "incompleteSearch": True},
             {"files": [], "nextPageToken": "repeated"},
@@ -37,12 +49,12 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
         ):
             with (
                 self.subTest(page=page),
-                patch.object(index_drive, "get", side_effect=[page, page]),
+                patch.object(index_photos, "get", side_effect=[page, page]),
                 self.assertRaises(RuntimeError),
             ):
-                await index_drive.list_photos(None, ROOT)
+                index_photos.list_photos(None, ROOT)
 
-    async def test_shared_drive_scan_pages_without_recursing(self):
+    def test_shared_drive_scan_pages_without_recursing(self):
         pages = [
             {
                 "files": [
@@ -54,10 +66,10 @@ class ScanTests(unittest.IsolatedAsyncioTestCase):
             },
             {"files": [{"mimeType": "image/jpeg", "id": "file", "sha256Checksum": "b" * 64}]},
         ]
-        with patch("tools.index_drive.get", side_effect=pages) as get:
-            photos = await index_drive.list_photos(None, ROOT, shared_drive=True)
+        with patch("tools.index_photos.get", side_effect=pages) as get:
+            photos = index_photos.list_photos(None, ROOT, shared_drive=True)
         self.assertEqual(photos, [("file", "b" * 64, None)])
-        params = get.await_args_list[-1].args[2]
+        params = get.call_args_list[-1].args[2]
         self.assertEqual(
             (params["corpora"], params["driveId"], params["q"], params["pageToken"]),
             ("drive", ROOT, "trashed=false", "next"),
@@ -79,12 +91,12 @@ class SeedTests(IndexTestCase):
             {"files": []},
             {"files": [photo]},
         ]
-        with tempfile.TemporaryDirectory() as tmp, patch("tools.index_drive.get", side_effect=pages) as get:
+        with tempfile.TemporaryDirectory() as tmp, patch("tools.index_photos.get", side_effect=pages) as get:
             output = Path(tmp) / "seed"
-            with patch.object(index_drive, "OUTPUT", output):
-                index_drive.write_seed(ROOT, await index_drive.scan(None, ROOT))
-            self.assertEqual(get.await_count, 4)
-            self.assertIn("'nested' in parents", get.await_args_list[-1].args[2]["q"])
+            with patch.object(index_photos, "OUTPUT", output):
+                index_photos.write_seed(ROOT, index_photos.scan(None, ROOT))
+            self.assertEqual(get.call_count, 4)
+            self.assertIn("'nested' in parents", get.call_args_list[-1].args[2]["q"])
             self.db.execute("DELETE FROM indexed_roots")
             self.db.executescript((output / "001.sql").read_text())
         await upload_index.require_index(self.request, ROOT)
@@ -98,10 +110,10 @@ class SeedTests(IndexTestCase):
     async def test_uploads_require_all_import_parts(self):
         photos = [(str(i), f"{i:064x}", None) for i in range(3)]
         self.db.execute("DELETE FROM indexed_roots")
-        with tempfile.TemporaryDirectory() as tmp, patch.object(index_drive, "PHOTOS_PER_FILE", 2):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(index_photos, "PHOTOS_PER_FILE", 2):
             output = Path(tmp) / "seed"
-            with patch.object(index_drive, "OUTPUT", output):
-                index_drive.write_seed(ROOT, photos)
+            with patch.object(index_photos, "OUTPUT", output):
+                index_photos.write_seed(ROOT, photos)
             first, last = sorted(output.glob("*.sql"))
             self.db.executescript(first.read_text())
             self.assertEqual(self.db.execute("SELECT count(*) FROM photos").fetchone()[0], 2)

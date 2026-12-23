@@ -1,26 +1,33 @@
-import json
+import os
 import re
+import sqlite3
+from contextlib import closing
+from itertools import islice
+from math import ceil
 from pathlib import Path
-from urllib.parse import urlencode
+from tempfile import TemporaryDirectory
 
-from src.hub import google, http
-from src.hub.photos import drive
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import AuthorizedSession
+from google.oauth2.service_account import Credentials
+from requests import RequestException
 
-OUTPUT = Path(".local/drive-index")
+from src.hub.google import TOKEN_URL
+from src.hub.photos.drive import API
+
+OUTPUT = Path(".local/photo-index")
 PHOTOS_PER_FILE = 15_000
 FOLDER = "application/vnd.google-apps.folder"
 
 
-async def get(request, path, params):
-    token = await google.access_token(request, "https://www.googleapis.com/auth/drive.metadata.readonly")
-    url = drive.API + "files" + path + "?" + urlencode(params)
-    response = await http.request(url, headers={"Authorization": "Bearer " + token}, timeout=60)
-    if response.status != 200:
-        raise RuntimeError(f"Drive inventory failed (HTTP {response.status})")
-    return json.loads(response.body)
+def get(session, path, params):
+    response = session.get(API + "files" + path, params=params, timeout=60, allow_redirects=False)
+    if response.status_code != 200:
+        raise RuntimeError(f"Drive inventory failed (HTTP {response.status_code})")
+    return response.json()
 
 
-async def list_photos(request, root, *, shared_drive=False):
+def list_photos(session, root, *, shared_drive=False):
     folders = [root]
     photos = []
     seen = set()
@@ -36,7 +43,7 @@ async def list_photos(request, root, *, shared_drive=False):
             params.update(corpora="drive", driveId=root, q="trashed=false")
         tokens = set()
         while True:
-            page = await get(request, "", params)
+            page = get(session, "", params)
             if page.get("incompleteSearch"):
                 raise RuntimeError("Drive search incomplete")
             for file in page["files"]:
@@ -65,24 +72,16 @@ async def list_photos(request, root, *, shared_drive=False):
     return photos
 
 
-async def scan(request, root):
+def scan(session, root):
     if not re.fullmatch("[A-Za-z0-9_-]+", root):
         raise ValueError("Invalid GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
-    meta = await get(
-        request, "/" + root, {"supportsAllDrives": "true", "fields": "id,driveId,trashed,mimeType"}
-    )
+    meta = get(session, "/" + root, {"supportsAllDrives": "true", "fields": "id,driveId,trashed,mimeType"})
     if meta["id"] != root or meta.get("trashed") or meta["mimeType"] != FOLDER:
         raise RuntimeError("Invalid Drive root")
-    return await list_photos(request, root, shared_drive=meta.get("driveId") == root)
+    return list_photos(session, root, shared_drive=meta.get("driveId") == root)
 
 
 def write_seed(root, photos):
-    import sqlite3
-    from contextlib import closing
-    from itertools import islice
-    from math import ceil
-    from tempfile import TemporaryDirectory
-
     OUTPUT.parent.mkdir(exist_ok=True)
     if OUTPUT.exists():
         raise FileExistsError(f"Move {OUTPUT} before generating another index.")
@@ -112,9 +111,30 @@ def write_seed(root, photos):
     print(f"{total} photos. Review the SQL files in {OUTPUT} and import them in order.")
 
 
-if __name__ == "__main__":
-    import subprocess
+def main():
+    root = os.getenv("GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
+    email = os.getenv("GOOGLE_SERVICE_ACCOUNT_EMAIL")
+    key = os.getenv("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY")
+    if not root or not email or not key:
+        raise SystemExit("Set the photo archive ID, service account email and private key.")
 
-    subprocess.run(["uv", "run", "--locked", "pywrangler", "sync"], check=True)
-    result = subprocess.run(["node", "tools/index_drive.cjs"], stdout=subprocess.PIPE, check=True)
-    write_seed(**json.loads(result.stdout))
+    try:
+        credentials = Credentials.from_service_account_info(
+            {"client_email": email, "private_key": key, "token_uri": TOKEN_URL},
+            scopes=["https://www.googleapis.com/auth/drive.metadata.readonly"],
+        )
+    except (ValueError, GoogleAuthError):
+        raise SystemExit("Check the Google service account key.") from None
+
+    try:
+        with AuthorizedSession(credentials) as session:
+            photos = scan(session, root)
+    except (GoogleAuthError, RequestException):
+        raise SystemExit("Drive inventory failed. Check the service account and connection.") from None
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    write_seed(root, photos)
+
+
+if __name__ == "__main__":
+    main()

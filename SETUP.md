@@ -60,8 +60,8 @@ Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID and grant t
 Use a separate test folder locally. Initialise each folder or shared drive once, before the first upload. Keep it unchanged during the scan and import.
 
 1. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and the uploader's two service account variables in your shell. The scanner ignores `.dev.vars`.
-2. Run `uv run --locked python -m tools.index_drive`. It reads image metadata only. Check the photo count against Drive before importing.
-3. After applying the migration, import the files in numerical order, starting with `npx wrangler d1 execute UPLOADS --local --file .local/drive-index/001.sql`. The last file checks the photo count before enabling uploads.
+2. Run `uv run --locked python -m tools.index_photos`. It reads image metadata only. Check the photo count against Drive before importing.
+3. After applying the migration, import the files in numerical order, starting with `npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql`. The last file checks the photo count before enabling uploads.
 
 On Cloudflare Free, check the account's remaining D1 writes and import one file per UTC day. Each file contains up to 15,000 photos. Index updates also count towards the daily limit.
 

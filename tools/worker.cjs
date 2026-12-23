@@ -14,7 +14,7 @@ async function withWorker(entrypoint, run, secrets = {}) {
     build: {
       moduleRoot: process.cwd(),
       moduleRules: [
-        { type: "PythonModule", globs: ["src/hub/**/*.py", "tools/index_drive.py"] },
+        { type: "PythonModule", globs: ["src/hub/**/*.py"] },
       ],
     },
     envFiles: [],
