@@ -57,9 +57,13 @@ Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
 
 Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID and grant the service account write access.
 
-Initialise the Drive index in the `UPLOADS` D1 database before uploading.
+Use a separate test folder locally. Initialise each folder or shared drive once, before the first upload. Keep it unchanged during the scan and import.
 
-Use a separate test folder for local development.
+1. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and the uploader's two service account variables in your shell. The scanner ignores `.dev.vars`.
+2. Run `uv run --locked python -m tools.index_drive`. It reads image metadata only. Check the photo count against Drive before importing.
+3. After applying the migration, run `npx wrangler d1 execute UPLOADS --local --file .local/drive-index.sql` once for that folder.
+
+For production, check the uploader can read existing photos with `drive.file`. Copy `wrangler.jsonc` to `wrangler.local.jsonc`, set the production database ID and replace `--local` with `--remote --config wrangler.local.jsonc` for migration and import.
 
 ## Production
 
