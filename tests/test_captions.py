@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -32,7 +33,7 @@ class CaptionLanguageTests(unittest.TestCase):
             ("Four people outdoors", None),
             ("4 people outdoors", None),
             ("Climbing", None),
-            ("Too many words in this sentence", None),
+            ("Building wooden shelters in the forest", None),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(filename_label(text), expected)
@@ -81,8 +82,13 @@ class CaptionTests(IndexTestCase):
         self.drive.side_effect = [self.file, self.file, renamed]
         await captions.run_one(self.request)
         self.assertIsNone(self.job())
+        self.http.assert_awaited_once_with(
+            self.file["thumbnailLink"], headers={"Authorization": "Bearer drive-token"}
+        )
+        content = self.env.AI.run.await_args_list[0].args[1]["messages"][0]["content"]
+        image = next(part["image_url"]["url"] for part in content if part["type"] == "image_url")
         self.assertEqual(
-            self.http.await_args_list[0].kwargs["headers"], {"Authorization": "Bearer drive-token"}
+            image, "data:image/jpeg;base64," + base64.b64encode(self.http.return_value.body).decode()
         )
         self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
 
@@ -110,8 +116,11 @@ class CaptionTests(IndexTestCase):
         self.assertIsNotNone(self.job())
         self.assertFalse(any("PATCH" in call.args for call in self.drive.await_args_list))
 
-    async def test_manual_changes_before_or_during_captioning_win(self):
+    async def test_changed_file_is_skipped_before_fetching_thumbnail(self):
+        self.http.side_effect = AssertionError("Unexpected thumbnail download")
+        job = {"file_id": "file", "sha256": "abc", "album": ROOT, "name": "Camp_001.jpg"}
         for changes in [
+            {"id": "other"},
             {"name": "Edited.jpg"},
             {"parents": ["other"]},
             {"sha256Checksum": "changed"},
@@ -119,20 +128,18 @@ class CaptionTests(IndexTestCase):
         ]:
             with self.subTest(changes=changes):
                 self.drive.return_value = {**self.file, **changes}
-                await captions.rename(
-                    self.request, {"file_id": "file", "sha256": "abc", "album": ROOT, "name": "Camp_001.jpg"}
-                )
-        self.http.assert_not_awaited()
+                await captions.rename(self.request, job)
 
     async def test_rename_during_final_folder_check_wins(self):
         def verify_folder(request, album):
             if self.env.AI.run.await_count:
-                self.file["name"] = "Edited.jpg"
+                self.drive.return_value = {**self.file, "name": "Edited.jpg"}
 
         with patch.object(drive, "verify_folder", side_effect=verify_folder):
             await captions.run_one(self.request)
         self.assertIsNone(self.job())
         self.env.AI.run.assert_awaited_once()
+        self.assertFalse(any("PATCH" in call.args for call in self.drive.await_args_list))
 
     async def test_lost_rename_response_does_not_append_a_second_caption(self):
         self.drive.side_effect = [
@@ -156,6 +163,23 @@ class CaptionTests(IndexTestCase):
             rename.assert_awaited_once()
         self.assertIsNone(self.job())
 
+    async def test_previous_worker_cannot_delete_or_refund_a_new_claim(self):
+        self.enable_batches()
+
+        def replace_claim(request, job):
+            self.db.execute("UPDATE caption_jobs SET failures = 2, due_at = due_at + 600")
+            if quota_exhausted:
+                raise captions.DailyLimit
+
+        for quota_exhausted in (False, True):
+            with self.subTest(quota_exhausted=quota_exhausted):
+                with patch.object(captions, "rename", side_effect=replace_claim):
+                    self.db.execute("UPDATE caption_jobs SET failures = 0, due_at = 0")
+                    await captions.run_one(self.request)
+                job = self.job()
+                self.assertIsNotNone(job)
+                self.assertEqual(job["failures"], 2)
+
     async def test_missing_thumbnail_is_retried_but_eventually_skipped(self):
         self.drive.return_value = {**self.file, "thumbnailLink": None}
         await captions.run_one(self.request)
@@ -165,8 +189,24 @@ class CaptionTests(IndexTestCase):
         for _ in range(captions.MAX_ATTEMPTS - 1):
             self.db.execute("UPDATE caption_jobs SET due_at = 0")
             await captions.run_one(self.request)
+        self.assertEqual(self.drive.await_count, 3)
         self.assertIsNone(self.job())
         self.http.assert_not_awaited()
+
+    async def test_invalid_thumbnails_never_reach_ai(self):
+        jpeg = self.http.return_value.body
+        for response in (
+            http.HttpResponse(503, jpeg),
+            http.HttpResponse(200, b"not a JPEG"),
+            http.HttpResponse(200, jpeg.ljust(150_001)),
+        ):
+            with self.subTest(status=response.status, size=len(response.body)):
+                self.env.AI.run.reset_mock()
+                self.http.return_value = response
+                self.db.execute("UPDATE caption_jobs SET failures = 0, due_at = 0")
+                await captions.run_one(self.request)
+                self.env.AI.run.assert_not_awaited()
+                self.assertTrue(self.job()["delayed"])
 
     async def test_untrusted_thumbnail_never_receives_drive_token(self):
         self.file["thumbnailLink"] = "https://lh3.googleusercontent.com.example.org/photo"
@@ -234,9 +274,17 @@ class CaptionTests(IndexTestCase):
         self.assertIsNone(self.job())
 
     async def test_unconfirmed_rename_is_retried(self):
-        self.drive.side_effect = [self.file, self.file, {"id": "file", "name": "Unexpected.jpg"}]
-        await captions.run_one(self.request)
-        self.assertEqual(tuple(self.job()), (1, 1))
+        for saved in (
+            {"id": "file", "name": "Unexpected.jpg"},
+            {"id": "other", "name": "Camp_001_playing-football.jpg"},
+        ):
+            with self.subTest(saved=saved):
+                self.drive.side_effect = [self.file, self.file, saved]
+                self.db.execute("UPDATE caption_jobs SET failures = 0, due_at = 0")
+                await captions.run_one(self.request)
+                job = self.job()
+                self.assertIsNotNone(job)
+                self.assertEqual(tuple(job), (1, 1))
 
     async def test_invalid_model_response_is_retried_before_renaming(self):
         self.env.AI.run.return_value = ai_response(200, {"choices": []})
