@@ -73,6 +73,19 @@ npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
 
-Pause uploads until the import finishes. Rename `.local/photo-index` if it already exists. Run the scanner again with `--env-file .dev.vars.production` using the live archive ID and service account credentials.
+Pause uploads until the import finishes. Rename `.local/photo-index` if it already exists. Put the production archive ID and service account credentials in `.dev.vars.production`.
 
-Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID. Replace `--local` with `--remote --config wrangler.local.jsonc` in the migration and import commands. On Cloudflare Free, check the remaining D1 writes and import one file per UTC day.
+Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID.
+
+```sh
+uv run --locked --env-file .dev.vars.production python -m tools.index_photos
+npx wrangler d1 migrations apply UPLOADS --remote --config wrangler.local.jsonc
+```
+
+Check the counts before importing the first file.
+
+```sh
+npx wrangler d1 execute UPLOADS --remote --config wrangler.local.jsonc --file .local/photo-index/001.sql
+```
+
+If the scanner produced more files, repeat the last command with `002.sql`, `003.sql` and so on. On Cloudflare Free, check the remaining D1 writes and import one file per UTC day.
