@@ -327,6 +327,8 @@ class PhotoTests(BrowserTestCase):
         search = self.page.get_by_role("searchbox")
         search.fill("cubs  CAMP")
         expect(self.page.get_by_role("button", name="Camp")).to_be_visible()
+        search.fill("Cubs Walk")
+        expect(self.page.get_by_role("button", name="Camp")).to_be_hidden()
         search.fill("Scouts Camp")
         expect(self.page.locator("#events-status")).to_have_text("No events found.")
 
