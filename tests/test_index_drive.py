@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,13 +80,13 @@ class SeedTests(IndexTestCase):
             {"files": [photo]},
         ]
         with tempfile.TemporaryDirectory() as tmp, patch("tools.index_drive.get", side_effect=pages) as get:
-            output = Path(tmp) / "seed.sql"
+            output = Path(tmp) / "seed"
             with patch.object(index_drive, "OUTPUT", output):
                 index_drive.write_seed(ROOT, await index_drive.scan(None, ROOT))
             self.assertEqual(get.await_count, 4)
             self.assertIn("'nested' in parents", get.await_args_list[-1].args[2]["q"])
             self.db.execute("DELETE FROM indexed_roots")
-            self.db.executescript(output.read_text())
+            self.db.executescript((output / "001.sql").read_text())
         await upload_index.require_index(self.request, ROOT)
         for digest in ("a" * 64, "b" * 64):
             match = await upload_index.find_photo(self.request, ROOT, digest, None)
@@ -93,3 +94,23 @@ class SeedTests(IndexTestCase):
                 match,
                 {"file_id": "photo", "sha256": "a" * 64, "reservation_owner": None, "stored_size": None},
             )
+
+    async def test_uploads_require_all_import_parts(self):
+        photos = [(str(i), f"{i:064x}", None) for i in range(3)]
+        self.db.execute("DELETE FROM indexed_roots")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(index_drive, "PHOTOS_PER_FILE", 2):
+            output = Path(tmp) / "seed"
+            with patch.object(index_drive, "OUTPUT", output):
+                index_drive.write_seed(ROOT, photos)
+            first, last = sorted(output.glob("*.sql"))
+            self.db.executescript(first.read_text())
+            self.assertEqual(self.db.execute("SELECT count(*) FROM photos").fetchone()[0], 2)
+            self.assertIsNone(self.db.execute("SELECT * FROM indexed_roots").fetchone())
+            self.db.executescript(last.read_text())
+            await upload_index.require_index(self.request, ROOT)
+
+            self.db.execute("DELETE FROM indexed_roots")
+            self.db.execute("DELETE FROM photos")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.executescript(last.read_text())
+            self.assertIsNone(self.db.execute("SELECT * FROM indexed_roots").fetchone())

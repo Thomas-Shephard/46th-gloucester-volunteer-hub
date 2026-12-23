@@ -61,7 +61,9 @@ Use a separate test folder locally. Initialise each folder or shared drive once,
 
 1. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and the uploader's two service account variables in your shell. The scanner ignores `.dev.vars`.
 2. Run `uv run --locked python -m tools.index_drive`. It reads image metadata only. Check the photo count against Drive before importing.
-3. After applying the migration, run `npx wrangler d1 execute UPLOADS --local --file .local/drive-index.sql` once for that folder.
+3. After applying the migration, import the files in numerical order, starting with `npx wrangler d1 execute UPLOADS --local --file .local/drive-index/001.sql`. The last file checks the photo count before enabling uploads.
+
+On Cloudflare Free, check the account's remaining D1 writes and import one file per UTC day. Each file contains up to 15,000 photos. Index updates also count towards the daily limit.
 
 For production, check the uploader can read existing photos with `drive.file`. Copy `wrangler.jsonc` to `wrangler.local.jsonc`, set the production database ID and replace `--local` with `--remote --config wrangler.local.jsonc` for migration and import.
 

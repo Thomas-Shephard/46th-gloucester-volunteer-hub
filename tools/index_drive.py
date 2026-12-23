@@ -6,7 +6,8 @@ from urllib.parse import urlencode
 from src.hub import google, http
 from src.hub.photos import drive
 
-OUTPUT = Path(".local/drive-index.sql")
+OUTPUT = Path(".local/drive-index")
+PHOTOS_PER_FILE = 15_000
 FOLDER = "application/vnd.google-apps.folder"
 
 
@@ -78,24 +79,37 @@ async def scan(request, root):
 def write_seed(root, photos):
     import sqlite3
     from contextlib import closing
+    from itertools import islice
+    from math import ceil
+    from tempfile import TemporaryDirectory
 
     OUTPUT.parent.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(":memory:")) as db:
+    if OUTPUT.exists():
+        raise FileExistsError(f"Move {OUTPUT} before generating another index.")
+    with closing(sqlite3.connect(":memory:")) as db, TemporaryDirectory(dir=OUTPUT.parent) as tmp:
         for migration in sorted(Path("migrations").glob("*.sql")):
             db.executescript(migration.read_text())
         db.executemany(
             "INSERT INTO photos (root_id, file_id, sha256, original_sha256) VALUES (?,?,?,?)",
             ((root, *photo) for photo in photos),
         )
-        db.execute("INSERT INTO indexed_roots (root_id) VALUES (?)", (root,))
-        temporary = OUTPUT.with_suffix(".tmp")
-        with temporary.open("w", encoding="utf8") as sql:
-            for table in ("photos", "indexed_roots"):
-                for line in db.iterdump(filter=table):
-                    if line.startswith("INSERT INTO"):
-                        print(line, file=sql)
-        temporary.replace(OUTPUT)
-    print(f"{len(photos)} photos. Review {OUTPUT} before importing into a fresh database.")
+        rows = (line for line in db.iterdump(filter="photos") if line.startswith("INSERT INTO"))
+        total = len(photos)
+        parts = max(1, ceil(total / PHOTOS_PER_FILE))
+        for part in range(1, parts + 1):
+            with (Path(tmp) / f"{part:03}.sql").open("w", encoding="utf8") as sql:
+                for line in islice(rows, PHOTOS_PER_FILE):
+                    print(line, file=sql)
+                if part == parts:
+                    (quoted_root,) = db.execute("SELECT quote(?)", (root,)).fetchone()
+                    print(
+                        "INSERT INTO indexed_roots (root_id) "
+                        f"SELECT CASE WHEN count(*) = {total} THEN {quoted_root} END "
+                        f"FROM photos WHERE root_id = {quoted_root};",
+                        file=sql,
+                    )
+        Path(tmp).rename(OUTPUT)
+    print(f"{total} photos. Review the SQL files in {OUTPUT} and import them in order.")
 
 
 if __name__ == "__main__":
