@@ -693,9 +693,16 @@ class PhotoTests(BrowserTestCase):
         jpeg = transfer.value.post_data_buffer
         assert converted is not None and jpeg is not None
         self.assertEqual(transfer.value.method, "PUT")
-        self.assertEqual(converted["size"], len(jpeg))
-        self.assertEqual(converted["original_sha256"], hashlib.sha256(source).hexdigest())
-        self.assertEqual(converted["sha256"], hashlib.sha256(jpeg).hexdigest())
+        self.assertEqual(
+            converted,
+            {
+                "album": "ticket",
+                "index": 1,
+                "size": len(jpeg),
+                "original_sha256": hashlib.sha256(source).hexdigest(),
+                "sha256": hashlib.sha256(jpeg).hexdigest(),
+            },
+        )
         self.assert_capture_metadata(jpeg)
 
     def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
@@ -1007,9 +1014,6 @@ class PhotoTests(BrowserTestCase):
         expect(self.photos_heading).to_have_text("2 duplicates skipped")
         expect(self.page.get_by_role("img", name="copy.png: duplicate")).to_be_visible()
         self.assertEqual(len(starts), 1)
-        self.assertEqual(
-            set(starts[0].post_data_json), {"album", "index", "size", "sha256", "original_sha256"}
-        )
         self.page.route(
             "**/api/uploads/batch*",
             lambda r: r.fulfill(json={"album": "second", "access": "fresh", "folder_url": FOLDER_URL}),
