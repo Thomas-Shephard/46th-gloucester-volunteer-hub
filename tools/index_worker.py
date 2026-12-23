@@ -1,5 +1,4 @@
-import json
-
+from fastapi import HTTPException
 from starlette.requests import Request
 from workers import Response, WorkerEntrypoint
 
@@ -13,6 +12,8 @@ class Default(WorkerEntrypoint):
         root = self.env.GOOGLE_DRIVE_PHOTO_ARCHIVE_ID
         try:
             photos = await scan(Request({"type": "http", "env": self.env}), root)
+        except HTTPException as exc:
+            return Response(exc.detail, status=422)
         except (RuntimeError, ValueError) as exc:
             return Response(str(exc), status=422)
-        return Response(json.dumps({"root": root, "photos": photos}))
+        return Response.from_json({"root": root, "photos": photos})
