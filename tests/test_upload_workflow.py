@@ -267,13 +267,20 @@ class UploadWorkflowTests(UploadTestCase):
     def test_verified_upload_queues_one_caption_when_enabled(self):
         self.env.AI = object()
         _, receipt, file = self.start_upload()
-        self.assertEqual(file["name"], "Camp_001.jpg")
-        self.assertIsNone(self.db.execute("SELECT 1 FROM caption_jobs").fetchone())
-        with patch.object(drive, "request_json", return_value=file):
-            for _ in range(2):
-                self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
-        (job,) = self.db.execute("SELECT file_id, name FROM caption_jobs")
-        self.assertEqual(tuple(job), (file["id"], file["name"]))
+        name = file.pop("name")
+        self.assertEqual(name, "Camp_001.jpg")
+        jobs = "SELECT file_id, name, sha256 FROM caption_jobs"
+        self.assertEqual(self.db.execute(jobs).fetchall(), [])
+
+        with drive_with_photo(file):
+            self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
+            self.assertEqual(
+                [tuple(row) for row in self.db.execute(jobs)], [(file["id"], name, file["sha256Checksum"])]
+            )
+
+            self.db.execute("DELETE FROM caption_jobs")
+            self.assertEqual(self.client.post("/api/uploads/complete", json=receipt).status_code, 200)
+            self.assertEqual(self.db.execute(jobs).fetchall(), [])
 
     def test_retry_requires_a_known_upload_token(self):
         body, _, file = self.start_upload()
