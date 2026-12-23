@@ -1071,6 +1071,17 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/drive", transfer)
         return transfers
 
+    def skip_retry_delays(self):
+        self.page.evaluate("""
+            window.retryDelays = [];
+            const schedule = window.setTimeout;
+            window.setTimeout = (callback, delay, ...args) => {
+                if (delay !== 1000 && delay !== 2000) return schedule(callback, delay, ...args);
+                window.retryDelays.push(delay);
+                return schedule(callback, 0, ...args);
+            };
+        """)
+
     def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
         transfers = self.track_transfers()
         self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
@@ -1081,8 +1092,10 @@ class PhotoTests(BrowserTestCase):
 
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
+        self.skip_retry_delays()
         self.upload.click()
-        expect(self.photos_heading).to_have_text("1 photo uploaded", timeout=8000)
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.assertEqual(self.page.evaluate("window.retryDelays"), [1000, 2000, 1000])
         self.assertEqual(transfers, ["PUT"])
         expect(self.feedback).to_be_empty()
 
@@ -1211,8 +1224,10 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/api/uploads/complete", interrupt)
         self.page.goto(EVENT_LINK)
         self.page.locator("#files").set_input_files(PHOTO)
+        self.skip_retry_delays()
         self.upload.click()
-        expect(self.photos_heading).to_have_text("1 photo failed", timeout=8000)
+        expect(self.photos_heading).to_have_text("1 photo failed")
+        self.assertEqual(self.page.evaluate("window.retryDelays"), [1000, 2000])
         self.assertEqual(transfers, ["PUT"])
         self.assertEqual(confirmations, ["pending"] * 3)
         self.page.reload()
