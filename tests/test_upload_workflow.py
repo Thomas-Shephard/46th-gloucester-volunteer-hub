@@ -10,12 +10,11 @@ from src.hub.photos import drive, uploads
 from src.hub.photos import upload_index as idx
 
 ALBUM = {"root": ROOT, "folder": "folder"}
-PHOTO = {"name": "renamed.jpg", "size": 10}
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?upload_id=secret"
 
 
 def upload_body(ticket):
-    return {"album": ticket, "index": 0, "photo": PHOTO, "sha256": "a" * 64}
+    return {"album": ticket, "index": 0, "size": 10, "sha256": "a" * 64}
 
 
 class UploadAccessTests(UploadTestCase):
@@ -31,9 +30,7 @@ class UploadAccessTests(UploadTestCase):
         self.assertTrue(self.client.get("/api/config").json()["uploads_enabled"])
         self.client.cookies.clear()
         self.assertEqual(
-            self.client.post(
-                "/api/uploads/batch", json={"event_id": "camp", "photos": [{"name": "a.jpg", "size": 10}]}
-            ).status_code,
+            self.client.post("/api/uploads/batch", json={"event_id": "camp", "count": 1}).status_code,
             401,
         )
 
@@ -45,12 +42,12 @@ class UploadAccessTests(UploadTestCase):
                 )
                 remote.assert_not_awaited()
 
-    def test_start_requires_lowercase_jpg_extension(self):
+    def test_start_rejects_invalid_photo_sizes(self):
         body = upload_body(album_ticket())
-        for name in ("camp.jpeg", "camp.JPG", "camp.heic", "camp.png"):
-            with self.subTest(name=name):
-                body["photo"] = {"name": name, "size": 10}
-                self.assertEqual(self.client.post("/api/uploads/start", json=body).status_code, 422)
+        for size in (0, 25 * 1024 * 1024 + 1, True, 1.5):
+            with self.subTest(size=size):
+                response = self.client.post("/api/uploads/start", json={**body, "size": size})
+                self.assertEqual(response.status_code, 422)
 
     def test_start_requires_an_index_inside_the_batch(self):
         body = upload_body(album_ticket())
@@ -63,7 +60,7 @@ class UploadAccessTests(UploadTestCase):
 
     def test_external_membership_checked_once_per_batch_and_again_on_resume(self):
         sign_in(self.client, internal=False)
-        batch = {"album": {"name": "Camp", "year": 2024, "sections": ["Cubs"]}, "photos": [PHOTO, PHOTO]}
+        batch = {"album": {"name": "Camp", "year": 2024, "sections": ["Cubs"]}, "count": 2}
         with (
             patch("src.hub.google.volunteer_member", return_value=True) as member,
             patch("src.hub.photos.drive.get_or_create_album", return_value="folder"),
@@ -98,7 +95,7 @@ class UploadAccessTests(UploadTestCase):
 
     def test_removed_volunteer_cannot_start_or_resume(self):
         sign_in(self.client, internal=False)
-        batch = {"album": {"name": "Camp", "year": 2024, "sections": ["Cubs"]}, "photos": [PHOTO]}
+        batch = {"album": {"name": "Camp", "year": 2024, "sections": ["Cubs"]}, "count": 1}
         with (
             patch("src.hub.google.volunteer_member", return_value=False) as member,
             patch.object(drive, "get_or_create_album") as create,
@@ -303,7 +300,7 @@ class UploadWorkflowTests(UploadTestCase):
             patch.object(drive, "new_id", return_value="file"),
             patch.object(drive, "start_resumable_upload", start_session),
         ):
-            for digest, size in (("c" * 64, PHOTO["size"]), (body["sha256"], 8)):
+            for digest, size in (("c" * 64, body["size"]), (body["sha256"], 8)):
                 with self.subTest(digest=digest, size=size):
                     self.db.execute("DELETE FROM photos")
                     response = self.client.post("/api/uploads/start", json=body)
@@ -471,7 +468,7 @@ class DuplicateTests(UploadTestCase):
         body = {
             "album": ticket,
             "index": 0,
-            "photo": {"name": "copy.jpg", "size": 9},
+            "size": 9,
             "sha256": "c" * 64,
             "original_sha256": original,
         }

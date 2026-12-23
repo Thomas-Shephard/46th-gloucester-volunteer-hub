@@ -66,16 +66,13 @@ class UploadBatchTests(UploadTestCase):
         self.create_folder = self.enterContext(
             patch.object(drive, "get_or_create_album", return_value="drive-folder")
         )
-        self.photo = {"name": "camp.HEIC", "size": 4096}
         self.album = {"name": "Woodland walk", "sections": ["Cubs"], "year": 2024}
 
-    def post_batch(self, *, photos=None, event_year=None, **destination):
+    def post_batch(self, *, count=1, event_year=None, **destination):
         url = "/api/uploads/batch"
         if event_year is not None:
             url += f"?event_year={event_year}"
-        return self.client.post(
-            url, json={"photos": [self.photo] if photos is None else photos, **destination}
-        )
+        return self.client.post(url, json={"count": count, **destination})
 
     def batch_claims(self, response):
         self.assertEqual(response.status_code, 200, response.text)
@@ -147,31 +144,17 @@ class UploadBatchTests(UploadTestCase):
         self.assertIn("Change", invalid.json()["detail"])
         self.assertIsNone(self.db.execute("SELECT next_number FROM counters").fetchone())
 
-    def test_invalid_photos_are_rejected(self):
-        for photo in [
-            {"name": "../camp.jpg", "size": 1},
-            {"name": "..jpg", "size": 1},
-            {"name": "notes.svg", "size": 1},
-            {"name": "camp.webp", "size": 1},
-            {"name": "photo.jpg", "size": 0},
-            {"name": "photo.jpg", "size": 25 * 1024 * 1024 + 1},
-        ]:
-            with self.subTest(photo=photo):
-                self.assertEqual(self.post_batch(album=self.album, photos=[photo]).status_code, 422)
-        self.create_folder.assert_not_awaited()
-
     def test_invalid_batch_sizes_are_rejected(self):
-        for count in (0, 201):
+        for count in (0, 201, True, 1.5):
             with self.subTest(count=count):
-                response = self.post_batch(album=self.album, photos=[self.photo] * count)
+                response = self.post_batch(album=self.album, count=count)
                 self.assertEqual(response.status_code, 422)
         self.create_folder.assert_not_awaited()
 
     def test_maximum_batch_reserves_a_number_for_each_photo(self):
-        photos = [{"name": f"{i}.jpg", "size": 25 * 1024 * 1024} for i in range(200)]
-        batch = self.batch_claims(self.post_batch(album=self.album, photos=photos))
+        batch = self.batch_claims(self.post_batch(album=self.album, count=200))
         self.assertEqual(batch["count"], 200)
-        following = self.batch_claims(self.post_batch(album=self.album, photos=photos[:2]))
+        following = self.batch_claims(self.post_batch(album=self.album, count=2))
         self.assertEqual(following["first"], 201)
         self.assertEqual(uploads.upload_name(following, 1), "2024_Woodland-walk_202.jpg")
 
@@ -270,7 +253,7 @@ class AlbumLinkTests(UploadTestCase):
     def setUp(self):
         super().setUp()
         self.album = {"name": "Walk", "sections": ["Cubs", "Scouts"], "year": 2024, "date": None}
-        self.batch = {"album": self.album, "photos": [{"name": "walk.jpg", "size": 100}]}
+        self.batch = {"album": self.album, "count": 1}
 
     def share_link(self, album):
         response = self.client.post(self.url, json=album)

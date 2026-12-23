@@ -150,8 +150,6 @@ function addFiles(incoming) {
       !config.extensions.includes(ext) ||
       !file.size ||
       file.size > config.max_file_bytes ||
-      file.name.length > 255 ||
-      /[\x00-\x1f/\\]/.test(file.name) ||
       (!albumTicket && files.length >= config.max_files)
     ) {
       skipped++;
@@ -276,15 +274,15 @@ async function prepareBatch() {
       throw new Error(`Couldn't read ${entry.file.name}. Remove it before trying again.`, { cause });
     }
   });
-  const photos = new Map();
+  const hashes = new Set();
   const duplicates = [];
   for (const entry of files) {
-    if (photos.has(entry.sha256)) {
+    if (hashes.has(entry.sha256)) {
       duplicates.push(entry);
       continue;
     }
-    entry.index = photos.size;
-    photos.set(entry.sha256, { name: entry.file.name, size: entry.file.size });
+    entry.index = hashes.size;
+    hashes.add(entry.sha256);
   }
 
   const selected = picker.selected;
@@ -293,7 +291,7 @@ async function prepareBatch() {
     event_id: selected.id,
     existing: selected.existing,
     album: selected.album,
-    photos: [...photos.values()],
+    count: hashes.size,
   });
   picker.setFolder(result.folder_url);
   albumTicket = result.album;
@@ -368,7 +366,7 @@ async function uploadPhoto(entry, requestUpload, preparePhoto) {
   const copy = await preparePhoto(entry.file);
   const session = await requestUpload({
     album: albumTicket,
-    photo: { name: entry.file.name.replace(/\.[^.]+$/, ".jpg"), size: copy.size },
+    size: copy.size,
     original_sha256: entry.sha256,
     sha256: await photoHash(copy),
     index: entry.index,
