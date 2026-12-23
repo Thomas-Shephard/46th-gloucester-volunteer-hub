@@ -57,13 +57,13 @@ Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
 
 Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` in `.dev.vars` and give the service account write access. Use a test folder locally.
 
-Index the archive once before uploading. Keep it unchanged during the import.
+Index the archive once before uploading.
 
 ```sh
 uv run --locked --env-file .dev.vars python -m tools.index_photos
 ```
 
-Check both counts, then import each SQL file in order.
+Check the photo and original checksum counts, then import the SQL files in numerical order.
 
 ```sh
 npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql
@@ -73,6 +73,12 @@ npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
 
-Check the uploader can read existing photos with `drive.file`. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID.
+### Photo index
 
-For migration and import, use `--remote --config wrangler.local.jsonc` instead of `--local`. On Free, check your remaining D1 writes and import one file per UTC day.
+Pause uploads until the last SQL file is imported.
+
+1. Check the service account can read existing photos with `drive.file`. Put its credentials and the production archive ID in `.dev.vars.production`.
+2. Move any test `.local/photo-index` folder aside. Run the scanner again with `--env-file .dev.vars.production`.
+3. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID. Apply the migration and import the new files using `--remote --config wrangler.local.jsonc` instead of `--local`.
+
+On Cloudflare Free, check your remaining D1 writes and import one file per UTC day.
