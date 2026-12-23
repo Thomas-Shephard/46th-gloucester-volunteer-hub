@@ -322,6 +322,16 @@ class PhotoTests(BrowserTestCase):
             year.press("Tab")
         expect(self.page.get_by_role("button", name="Camp")).to_be_visible()
 
+    def test_search_matches_all_words_across_event_and_section_in_any_order(self):
+        self.page.goto("/photos/")
+        search = self.page.get_by_role("searchbox")
+        search.fill("cubs  CAMP")
+        expect(self.page.get_by_role("button", name="Camp")).to_be_visible()
+        search.fill("Cubs Walk")
+        expect(self.page.get_by_role("button", name="Camp")).to_be_hidden()
+        search.fill("Scouts Camp")
+        expect(self.page.locator("#events-status")).to_have_text("No events found.")
+
     def test_event_filters_use_london_dates(self):
         self.page.goto("/photos/")
         self.page.get_by_role("combobox", name="Month").select_option("07")

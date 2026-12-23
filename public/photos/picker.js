@@ -220,10 +220,11 @@ export function createPicker(config, onChange) {
   }
 
   function filterEvents() {
-    const query = $("search").value.trim().toLowerCase();
+    const words = $("search").value.toLowerCase().trim().split(/\s+/);
     const month = $("event-month").value;
     for (const button of list.children) {
-      button.hidden = (!!month && button.dataset.month !== month) || !button.dataset.search.includes(query);
+      button.hidden =
+        (!!month && button.dataset.month !== month) || !words.every((word) => button.dataset.search.includes(word));
     }
     list.hidden = !list.querySelector(".event:not([hidden])");
     status.textContent = list.hidden ? "No events found." : "";
