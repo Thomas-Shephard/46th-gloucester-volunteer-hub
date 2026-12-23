@@ -2,7 +2,7 @@ import asyncio
 import base64
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 from upload_helpers import ROOT, IndexTestCase
 
@@ -78,19 +78,25 @@ class CaptionTests(IndexTestCase):
         ).fetchone()
 
     async def test_rename_uses_authenticated_thumbnail_and_finishes_once(self):
+        self.db.execute("UPDATE photos SET upload_album_id = 'album'")
+        self.file["parents"] = ["album"]
+        album = {"parents": [ROOT]}
         renamed = {"id": "file", "name": "Camp_001_playing-football.jpg"}
-        self.drive.side_effect = [self.file, self.file, renamed]
+        self.drive.side_effect = [self.file, album, album, self.file, renamed]
         await captions.run_one(self.request)
         self.assertIsNone(self.job())
         self.http.assert_awaited_once_with(
             self.file["thumbnailLink"], headers={"Authorization": "Bearer drive-token"}
         )
+        self.env.AI.run.assert_awaited_once_with(ANY, ANY, {"returnRawResponse": True})
         content = self.env.AI.run.await_args_list[0].args[1]["messages"][0]["content"]
         image = next(part["image_url"]["url"] for part in content if part["type"] == "image_url")
         self.assertEqual(
             image, "data:image/jpeg;base64," + base64.b64encode(self.http.return_value.body).decode()
         )
-        self.assertEqual(self.drive.await_args_list[-1].args[2:], ("PATCH", {"name": renamed["name"]}))
+        _, path, method, body = self.drive.await_args_list[-1].args
+        self.assertEqual(path.partition("?")[0], "files/file")
+        self.assertEqual((method, body), ("PATCH", {"name": renamed["name"]}))
 
     async def test_rejected_label_keeps_the_original_filename(self):
         self.env.AI.run.return_value = ai_response(
