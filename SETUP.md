@@ -55,9 +55,9 @@ Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
 
 ## Photo uploads
 
-Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` in `.dev.vars` and give the service account write access. Use a test folder locally.
+Running the Hub on your PC still uploads photos to Google Drive. For development, create a separate Google Drive folder and give the service account write access. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` in `.dev.vars` to that folder's ID.
 
-Index the archive once before uploading.
+Before the first upload, generate the index on your PC.
 
 ```sh
 uv run --locked --env-file .dev.vars python -m tools.index_photos
@@ -78,7 +78,7 @@ Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://voluntee
 Pause uploads until the last SQL file is imported.
 
 1. Check the service account can read existing photos with `drive.file`. Put its credentials and the production archive ID in `.dev.vars.production`.
-2. Move any test `.local/photo-index` folder aside. Run the scanner again with `--env-file .dev.vars.production`.
+2. On your PC, move any previous `.local/photo-index` folder aside. Run the scanner again with `--env-file .dev.vars.production`.
 3. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID. Apply the migration and import the new files using `--remote --config wrangler.local.jsonc` instead of `--local`.
 
 On Cloudflare Free, check your remaining D1 writes and import one file per UTC day.
