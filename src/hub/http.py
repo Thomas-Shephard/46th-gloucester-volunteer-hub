@@ -15,7 +15,7 @@ async def request(
     body: str | None = None,
     timeout: int = 15,
 ) -> HttpResponse:
-    from js import AbortSignal, fetch  # ty: ignore[import-not-found]
+    from js import AbortSignal, fetch  # pyright: ignore[reportMissingImports]  # ty: ignore[import-not-found]
     from pyodide.ffi import JsException, to_js
 
     signal = AbortSignal.timeout(timeout * 1000)
