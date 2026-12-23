@@ -61,10 +61,6 @@ Initialise the Drive index in the `UPLOADS` D1 database before uploading.
 
 Use a separate test folder for local development.
 
-### Optional photo descriptions
-
-The deployed Worker sends one verified photo's Drive thumbnail per minute to Workers AI and appends a description to the filename. Remove the `ai` binding from `wrangler.jsonc` to disable descriptions.
-
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
