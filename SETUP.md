@@ -13,7 +13,7 @@ uv sync --locked
 npm ci
 npm run build
 npx wrangler d1 migrations apply UPLOADS --local
-uv run pywrangler dev
+uv run pywrangler dev --local
 ```
 
 ## Tests

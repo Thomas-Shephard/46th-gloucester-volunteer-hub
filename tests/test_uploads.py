@@ -171,8 +171,9 @@ class UploadBatchTests(UploadTestCase):
         photos = [{"name": f"{i}.jpg", "size": 25 * 1024 * 1024} for i in range(200)]
         batch = self.batch_claims(self.post_batch(album=self.album, photos=photos))
         self.assertEqual(batch["count"], 200)
-        following = self.batch_claims(self.post_batch(album=self.album))
+        following = self.batch_claims(self.post_batch(album=self.album, photos=photos[:2]))
         self.assertEqual(following["first"], 201)
+        self.assertEqual(uploads.upload_name(following, 1), "2024_Woodland-walk_202.jpg")
 
     def test_invalid_year_skips_scoutworks(self):
         with patch("src.hub.scoutworks.events_for") as events:
@@ -203,10 +204,7 @@ class UploadBatchTests(UploadTestCase):
         self.assertEqual(key, "live:camp")
         self.assertEqual(path, ["2026", "Cubs", "2026-10-16 Autumn camp"])
         self.assertEqual(data["folder"], "drive-folder")
-        self.assertEqual(
-            uploads.upload_name(data, 0, "roasting campfire marshmallows"),
-            "2026-10-16_Autumn-camp_001_roasting-campfire-marshmallows.jpg",
-        )
+        self.assertEqual(uploads.upload_name(data, 0), "2026-10-16_Autumn-camp_001.jpg")
 
     def album_destination(self, **changes):
         response = self.post_batch(album={**self.album, **changes})
