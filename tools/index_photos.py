@@ -83,8 +83,6 @@ def scan(session, root):
 
 def write_seed(root, photos):
     OUTPUT.parent.mkdir(exist_ok=True)
-    if OUTPUT.exists():
-        raise FileExistsError(f"Move {OUTPUT} before generating another index.")
     with closing(sqlite3.connect(":memory:")) as db, TemporaryDirectory(dir=OUTPUT.parent) as tmp:
         for migration in sorted(Path("migrations").glob("*.sql")):
             db.executescript(migration.read_text())
@@ -108,10 +106,14 @@ def write_seed(root, photos):
                         file=sql,
                     )
         Path(tmp).rename(OUTPUT)
-    print(f"{total} photos. Review the SQL files in {OUTPUT} and import them in order.")
+    originals = sum(original is not None for _, _, original in photos)
+    print(f"{total:,} photos, {originals:,} with an original checksum. SQL files saved to {OUTPUT}.")
 
 
 def main():
+    if OUTPUT.exists():
+        raise SystemExit(f"Move {OUTPUT} before generating another index.")
+
     root = os.getenv("GOOGLE_DRIVE_PHOTO_ARCHIVE_ID")
     email = os.getenv("GOOGLE_SERVICE_ACCOUNT_EMAIL")
     key = os.getenv("GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY")

@@ -19,6 +19,8 @@ class ScanTests(unittest.TestCase):
             "GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY": "test",
         }
         with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(index_photos, "OUTPUT", Path(tmp) / "seed"),
             patch.dict(os.environ, env),
             patch.object(index_photos.Credentials, "from_service_account_info") as credentials,
             patch.object(index_photos.AuthorizedSession, "get", return_value=Mock(status_code=403)),

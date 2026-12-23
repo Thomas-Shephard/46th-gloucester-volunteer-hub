@@ -55,18 +55,24 @@ Set `SCOUTWORKS_API_KEY` to a Scoutworks key with only the `events:read` scope.
 
 ## Photo uploads
 
-Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` to the shared drive or folder ID and grant the service account write access.
+Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` in `.dev.vars` and give the service account write access. Use a test folder locally.
 
-Use a separate test folder locally. Initialise each folder or shared drive once, before the first upload. Keep it unchanged during the scan and import.
+Index the archive once before uploading. Keep it unchanged during the import.
 
-1. Set `GOOGLE_DRIVE_PHOTO_ARCHIVE_ID` and the uploader's two service account variables in your shell. The scanner ignores `.dev.vars`.
-2. Run `uv run --locked python -m tools.index_photos`. It reads image metadata only. Check the photo count against Drive before importing.
-3. After applying the migration, import the files in numerical order, starting with `npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql`. The last file checks the photo count before enabling uploads.
+```sh
+uv run --locked --env-file .dev.vars python -m tools.index_photos
+```
 
-On Cloudflare Free, check the account's remaining D1 writes and import one file per UTC day. Each file contains up to 15,000 photos. Index updates also count towards the daily limit.
+Check both counts, then import each SQL file in order.
 
-For production, check the uploader can read existing photos with `drive.file`. Copy `wrangler.jsonc` to `wrangler.local.jsonc`, set the production database ID and replace `--local` with `--remote --config wrangler.local.jsonc` for migration and import.
+```sh
+npx wrangler d1 execute UPLOADS --local --file .local/photo-index/001.sql
+```
 
 ## Production
 
 Set `APP_ORIGIN` to `https://volunteers.<domain>` and register `https://volunteers.<domain>/api/auth/callback` as a Google OAuth redirect URI.
+
+Check the uploader can read existing photos with `drive.file`. Copy `wrangler.jsonc` to `wrangler.local.jsonc` and set the production database ID.
+
+For migration and import, use `--remote --config wrangler.local.jsonc` instead of `--local`. On Free, check your remaining D1 writes and import one file per UTC day.
