@@ -27,10 +27,12 @@ export function createPicker(config, onChange) {
   const linkStatus = $("link-status");
   const confirmEvent = $("confirm-event");
   const london = { timeZone: "Europe/London" };
-  const shortDate = { ...london, day: "numeric", month: "short" };
-  const dateFormat = new Intl.DateTimeFormat("en-GB", shortDate);
-  const fullDate = new Intl.DateTimeFormat("en-GB", { ...shortDate, year: "numeric" });
-  const monthFormat = new Intl.DateTimeFormat("en-GB", { ...london, month: "2-digit" });
+  const dayMonth = { ...london, day: "numeric", month: "long" };
+  const dateFormat = new Intl.DateTimeFormat("en-GB", dayMonth);
+  const fullDate = new Intl.DateTimeFormat("en-GB", { ...dayMonth, year: "numeric" });
+  const londonDate = new Intl.DateTimeFormat("sv-SE", london);
+  const now = new Date();
+  const today = londonDate.format(now);
   const startFormat = new Intl.DateTimeFormat("en-GB", { ...london, dateStyle: "long", timeStyle: "short" });
 
   async function open(params) {
@@ -43,9 +45,9 @@ export function createPicker(config, onChange) {
       sectionsField.append(label);
     }
     albumDate.min = config.founding_year + "-01-01";
-    albumDate.max = new Date().toLocaleDateString("sv-SE", london);
+    albumDate.max = today;
     eventYear.min = config.founding_year;
-    eventYear.max = albumDate.max.slice(0, 4);
+    eventYear.max = today.slice(0, 4);
     eventYear.value = eventYear.max;
     for (let year = eventYear.valueAsNumber; year >= config.founding_year; year--) {
       albumYear.add(new Option(year, year));
@@ -181,7 +183,11 @@ export function createPicker(config, onChange) {
   let eventRequest;
   async function loadEvents(linkedId) {
     const year = eventYear.valueAsNumber;
-    if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) return;
+    if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) {
+      if (eventRequest.needsPosition) positionEvents();
+      return;
+    }
+    jumpToday.hidden = true;
     list.replaceChildren();
     if (!eventYear.checkValidity()) {
       eventRequest = null;
@@ -204,7 +210,8 @@ export function createPicker(config, onChange) {
       return;
     }
     if (request !== eventRequest) return;
-    renderEvents(data.events, year);
+    request.events = data.events.reverse();
+    renderEvents();
     if (linkedId) {
       const event = data.events.find((event) => event.id === linkedId);
       if (event) openLink(event);
@@ -230,32 +237,56 @@ export function createPicker(config, onChange) {
     return button;
   }
 
-  function renderEvents(events, year) {
+  const divider = document.createElement("div");
+  divider.className = "today";
+  divider.textContent = "Today · " + dateFormat.format(now);
+  divider.tabIndex = -1;
+  const jumpToday = $("jump-today");
+  jumpToday.onclick = () => divider.focus();
+
+  function renderEvents() {
+    const renderTime = Date.now();
+    const { events, year } = eventRequest;
+    const month = $("event-month").value;
+    divider.hidden = year !== Number(eventYear.max) || (!!month && month !== today.slice(5, 7));
+    list.replaceChildren(divider);
     for (const event of events) {
       event.year = year;
       const start = new Date(event.startsAt);
+      const date = londonDate.format(start);
+      const ongoing = !divider.hidden && date < today && Date.parse(event.endsAt) > renderTime;
+      if (month && date.slice(5, 7) !== month && !ongoing) continue;
       const button = eventRow(event, start);
-      button.dataset.month = monthFormat.format(start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
       button.onclick = () => chooseDestination(event, eventRequest);
-      list.append(button);
+      list.insertBefore(button, date < today && !ongoing ? divider : null);
     }
     filterEvents();
   }
 
   function filterEvents() {
-    const words = $("search").value.toLowerCase().trim().split(/\s+/);
-    const month = $("event-month").value;
-    for (const button of list.children) {
-      button.hidden =
-        (!!month && button.dataset.month !== month) || !words.every((word) => button.dataset.search.includes(word));
+    const words = $("search").value.trim().toLowerCase().split(/\s+/);
+    for (const button of list.querySelectorAll(".event")) {
+      button.hidden = !words.every((word) => button.dataset.search.includes(word));
     }
     list.hidden = !list.querySelector(".event:not([hidden])");
     status.textContent = list.hidden ? "No events found." : "";
+    jumpToday.hidden = list.hidden || divider.hidden;
+    if (!list.hidden) requestAnimationFrame(positionEvents);
+  }
+
+  function positionEvents() {
+    if (!eventRequest) return;
+    eventRequest.needsPosition = !list.clientHeight;
+    if (eventRequest.needsPosition) return;
+    list.scrollTop = divider.hidden ? 0 : divider.offsetTop - (list.clientHeight - divider.offsetHeight) / 2;
   }
 
   eventYear.onchange = () => loadEvents();
-  $("search").oninput = $("event-month").onchange = () => {
+  $("event-month").onchange = () => {
+    if (eventRequest?.events) renderEvents();
+  };
+  $("search").oninput = () => {
     if (list.childElementCount) filterEvents();
   };
   $("choose-existing").onchange = showMode;
