@@ -318,7 +318,7 @@ class PhotoTests(BrowserTestCase):
             {**EVENT, "id": day, "title": f"Walk {day}", "startsAt": f"2024-{day}T10:00:00Z", "endsAt": None}
             for day in dates
         ]
-        events.insert(7, EVENT)
+        events.insert(7, {**EVENT, "endsAt": None})
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": events}))
         self.page.goto(url)
 
