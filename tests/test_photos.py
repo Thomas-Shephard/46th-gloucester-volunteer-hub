@@ -327,12 +327,12 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_text("Today · 1 July")).to_be_in_viewport()
         expect(self.page.get_by_text("Walk 06-30")).to_be_in_viewport()
         expect(self.page.get_by_text("Walk 07-02")).to_be_in_viewport()
-        expect(self.page.locator("#events")).to_contain_text(
-            "Walk 06-30 Cubs Today · 1 July 1 July Camp", use_inner_text=True
+        expect(self.page.locator("#events > :visible")).to_contain_text(
+            ["Walk 06-30", "Today", "Camp", "Walk 07-02"]
         )
 
-    def test_ongoing_camp_appears_before_events_starting_today(self):
-        self.page.clock.install(time="2024-07-02T12:00:00Z")
+    def test_finished_hike_moves_above_today_while_camp_stays_below(self):
+        self.page.clock.install(time="2024-07-02T09:45:00Z")
         walk = {**EVENT, "id": "walk", "title": "Walk", "startsAt": "2024-07-02T08:00:00Z", "endsAt": None}
         hike = {
             **EVENT,
@@ -343,7 +343,12 @@ class PhotoTests(BrowserTestCase):
         }
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [walk, hike, EVENT]}))
         self.page.goto("/photos/")
-        expect(self.page.locator("#events > *")).to_contain_text(["Hike", "Today", "Camp", "Walk"])
+        rows = self.page.locator("#events > :visible")
+        expect(rows).to_contain_text(["Today", "Camp", "Hike", "Walk"])
+
+        self.page.clock.fast_forward(30 * 60 * 1000)
+        self.page.get_by_role("combobox", name="Month").select_option("07")
+        expect(rows).to_contain_text(["Hike", "Today", "Camp", "Walk"])
 
     def test_ongoing_camp_is_available_in_both_months(self):
         self.page.clock.install(time="2024-07-01T12:00:00Z")
@@ -359,7 +364,7 @@ class PhotoTests(BrowserTestCase):
         expect(buttons).to_have_count(1)
         expect(buttons).to_contain_text("Camp")
         month.select_option("")
-        expect(self.page.locator("#events > *")).to_contain_text(["Walk", "Today", "Camp"])
+        expect(self.page.locator("#events > :visible")).to_contain_text(["Walk", "Today", "Camp"])
 
     def test_changing_a_shared_event_opens_near_today(self):
         self.load_events_around_today(EVENT_LINK)
@@ -368,6 +373,9 @@ class PhotoTests(BrowserTestCase):
 
     def test_search_keeps_nearby_matches_and_keyboard_access_to_today(self):
         self.load_events_around_today()
+        expect(self.page.get_by_text("Walk 07-02")).to_be_in_viewport()
+        self.page.get_by_role("button", name="Walk 06-24").focus()
+        expect(self.page.get_by_text("Walk 07-02")).not_to_be_in_viewport()
         search = self.page.get_by_role("searchbox")
         search.fill("walk")
         expect(self.page.get_by_text("Walk 06-30")).to_be_in_viewport()
