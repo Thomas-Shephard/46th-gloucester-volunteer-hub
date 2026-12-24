@@ -24,11 +24,15 @@ async function start() {
       return;
     }
     $("uploads-disabled").hidden = config.uploads_enabled;
-    picker = createPicker(config, selectionChanged);
+    picker = createPicker(config, () => {
+      if (albumTicket) clearSelection();
+      selectionChanged();
+    });
     history.replaceState(null, "");
     await picker.open(current.searchParams);
     window.onpopstate = ({ state }) => {
       if (viewer.open) viewer.close();
+      if (state?.preview && !previewEntry) return history.back();
       picker.restore(state?.view);
       if (state?.preview && previewEntry && picker.selected) openPreview(previewEntry);
     };
@@ -149,7 +153,6 @@ function clearSelection() {
 }
 
 function selectionChanged() {
-  if (!picker.selected && albumTicket) clearSelection();
   $("feedback").textContent = "";
   updateControls();
 }

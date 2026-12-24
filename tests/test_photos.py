@@ -286,6 +286,15 @@ class PhotoTests(BrowserTestCase):
         self.page.go_forward()
         expect(self.page.get_by_label("Event name", exact=True)).to_have_value("Another picnic")
 
+    def test_back_reopens_a_shared_album_after_reloading_the_chooser(self):
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
+        self.page.goto(ALBUM_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        self.page.reload()
+        expect(self.page.get_by_role("searchbox")).to_be_visible()
+        self.page.go_back()
+        expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
+
     def test_changing_events_discards_a_pending_album_share(self):
         delayed = []
         self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
@@ -867,6 +876,17 @@ class PhotoTests(BrowserTestCase):
         self.page.go_forward()
         expect(self.page.get_by_role("dialog")).to_be_visible()
 
+    def test_forward_after_removing_a_preview_still_allows_changing_events(self):
+        self.page.goto("/photos/")
+        self.page.get_by_role("button", name="Camp").click()
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.page.get_by_label("Enlarge walk.png").click()
+        self.page.keyboard.press("Escape")
+        self.page.get_by_label("Remove walk.png").click()
+        self.page.go_forward()
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page.get_by_role("searchbox")).to_be_visible()
+
     def test_future_event_opens_at_start_without_reloading(self):
         self.page.clock.install(time="2024-06-30T23:29:00Z")
         self.page.goto(EVENT_LINK)
@@ -1237,6 +1257,21 @@ class PhotoTests(BrowserTestCase):
         self.assertEqual(transfers, ["PUT"])
         expect(self.feedback).to_be_empty()
 
+    def test_jumping_back_to_a_shared_album_clears_another_event_upload(self):
+        self.mock_successful_upload()
+        self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
+        self.page.goto(ALBUM_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        self.page.get_by_role("radio", name="Existing event").check()
+        self.page.get_by_role("button", name="Camp").click()
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.page.evaluate("history.go(-2)")
+        expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
+        expect(self.photos_heading).to_have_text("Add photos")
+        expect(self.page.get_by_label("Enlarge walk.png")).to_have_count(0)
+
     def test_back_protects_an_active_batch_and_retry(self):
         delayed = []
         self.mock_successful_upload()
@@ -1256,6 +1291,10 @@ class PhotoTests(BrowserTestCase):
         self.page.go_back()
         self.page.get_by_role("button", name="Retry").click()
         expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.page.get_by_label("Enlarge walk.png").click()
+        self.page.go_back()
+        expect(self.page.get_by_role("dialog")).to_be_hidden()
+        expect(self.photos_heading).to_be_visible()
         self.page.get_by_role("button", name="Change").click()
         expect(self.page.get_by_role("searchbox")).to_be_visible()
 
