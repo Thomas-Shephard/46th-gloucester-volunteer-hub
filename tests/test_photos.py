@@ -663,9 +663,6 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("button", name="Hill walk")).to_be_visible()
 
     def test_idle_drive_choices_refresh_before_selection(self):
-        self.page.clock.install(time="2024-07-01T12:00:00Z")
-        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [REFRESHED]}))
-        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}), times=1)
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [REFRESHED]}))
         self.page.route("**/api/album-matches?*", lambda r: r.fulfill(json={"matches": [SAVED]}), times=1)
 
@@ -678,7 +675,7 @@ class PhotoTests(BrowserTestCase):
             expect(self.page.locator(focus_target)).to_be_focused()
             expect(self.page.locator("#destination-summary")).to_be_hidden()
 
-        self.page.goto("/photos/")
+        self.open_drive_event_list()
         check_refresh("#events", "#search")
         self.page.get_by_role("radio", name="New event").check()
         self.page.get_by_label("Cubs", exact=True).check()
