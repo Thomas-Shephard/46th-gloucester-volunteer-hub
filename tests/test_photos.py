@@ -1272,20 +1272,32 @@ class PhotoTests(BrowserTestCase):
         expect(self.photos_heading).to_have_text("Add photos")
         expect(self.page.get_by_label("Enlarge walk.png")).to_have_count(0)
 
-    def test_back_protects_an_active_batch_and_retry(self):
+    def go_back_during_upload(self):
         delayed = []
         self.mock_successful_upload()
         self.page.route("**/api/uploads/batch*", delayed.append)
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=403), times=1)
-        self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
         self.page.goto("/photos/")
         self.page.get_by_role("button", name="Camp").click()
         self.page.locator("#files").set_input_files(PHOTO)
         with self.page.expect_request("**/api/uploads/batch*"):
             self.upload.click()
         self.page.go_back()
+        return delayed[0]
+
+    def test_change_after_navigating_back_and_forward_during_upload(self):
+        batch = self.go_back_during_upload()
+        self.page.go_forward()
+        batch.fallback()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page.get_by_role("searchbox")).to_be_visible()
+
+    def test_back_protects_an_active_batch_and_retry(self):
+        batch = self.go_back_during_upload()
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=403), times=1)
+        self.page.route("/api/uploads/resume", lambda r: r.fulfill(json={"access": "fresh"}))
         expect(self.page.get_by_role("button", name="Change")).to_be_disabled()
-        delayed[0].fulfill(json={"album": "ticket", "access": "access", "folder_url": FOLDER_URL})
+        batch.fallback()
         expect(self.photos_heading).to_have_text("1 photo remaining")
         self.page.go_forward()
         self.page.go_back()

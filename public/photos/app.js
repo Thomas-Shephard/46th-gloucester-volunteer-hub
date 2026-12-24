@@ -33,7 +33,7 @@ async function start() {
     window.onpopstate = ({ state }) => {
       if (viewer.open) viewer.close();
       if (state?.preview && !previewEntry) return history.back();
-      picker.restore(state?.view);
+      picker.restore(state?.view, files.some((entry) => !entry.outcome));
       if (state?.preview && previewEntry && picker.selected) openPreview(previewEntry);
     };
     updateControls();
