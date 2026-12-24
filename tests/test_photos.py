@@ -845,6 +845,94 @@ class PhotoTests(BrowserTestCase):
         )
         self.assert_capture_metadata(jpeg)
 
+    def test_date_warnings_follow_the_event_and_selected_photos(self):
+        self.config["extensions"] = [".jpg", ".png"]
+        source = (Path(__file__).parent / "fixtures" / "metadata.jpg").read_bytes()
+
+        def photo(day: str) -> FilePayload:
+            return {
+                "name": day + ".jpg",
+                "mimeType": "image/jpeg",
+                "buffer": source.replace(b"2025:06:23 13:42:20", f"{day} 23:45:00".encode()),
+            }
+
+        walk = {**EVENT, "id": "walk", "title": "Walk", "endsAt": None}
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT, walk]}))
+        self.page.goto(EVENT_LINK)
+        warning = self.page.locator("#date-warning")
+        photos = [photo(day) for day in ("2024:06:30", "2024:07:02", "2024:07:03", "2024:07:04")]
+        self.page.locator("#files").set_input_files([*photos, PHOTO])
+        expect(warning).to_contain_text("2 photos were taken")
+        expect(self.page.get_by_label("Remove 2024:07:04.jpg")).to_have_accessible_description(
+            "Taken outside the event dates"
+        )
+        self.page.get_by_role("button", name="Change").click()
+        self.page.get_by_role("button", name="Walk").click()
+        expect(warning).to_contain_text("1 photo was taken")
+        self.page.go_back()
+        self.page.go_forward()
+        expect(warning).to_contain_text("1 photo was taken")
+        self.page.get_by_label("Remove 2024:06:30.jpg").click()
+        expect(warning).to_be_empty()
+        expect(self.upload).to_have_text("Upload 4 photos")
+
+    def test_shared_album_checks_only_the_known_year_or_start_date(self):
+        for year, date, mismatch in (
+            (2025, None, False),
+            (2024, None, True),
+            (2025, "2025-06-21", False),
+            (2025, "2025-06-24", True),
+        ):
+            with self.subTest(year=year, date=date):
+                album = {**ALBUM, "year": year, "date": date}
+                self.page.route(
+                    "/api/album-links/" + ALBUM_ID, lambda r, *, album=album: r.fulfill(json=album), times=1
+                )
+                self.page.goto(ALBUM_LINK)
+                self.page.locator("#files").set_input_files(OTHER_PHOTO)
+                expect(self.upload).to_have_text("Upload anyway" if mismatch else "Upload 1 photo")
+
+    def test_clearing_during_date_check_ignores_late_results(self):
+        self.page.goto(EVENT_LINK)
+        self.page.evaluate("""() => {
+          const read = Blob.prototype.arrayBuffer;
+          Blob.prototype.arrayBuffer = async function () {
+            Blob.prototype.arrayBuffer = read;
+            await new Promise(resolve => window.finishRead = resolve);
+            return read.call(this);
+          };
+        }""")
+        self.page.locator("#files").set_input_files(OTHER_PHOTO)
+        self.page.wait_for_function("typeof finishRead === 'function'")
+        expect(self.upload).to_be_disabled()
+        self.page.get_by_role("button", name="Clear").click()
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.page.evaluate("finishRead()")
+        expect(self.upload).to_be_enabled()
+        expect(self.page.locator("#date-warning")).to_be_empty()
+        expect(self.upload).to_have_text("Upload 1 photo")
+
+    def test_recovered_photo_date_warns_before_upload(self):
+        self.mock_successful_upload()
+        self.page.goto(EVENT_LINK)
+        self.page.evaluate("""() => {
+          const read = Blob.prototype.arrayBuffer;
+          Blob.prototype.arrayBuffer = async function () {
+            Blob.prototype.arrayBuffer = read;
+            throw new DOMException("Read interrupted", "NotReadableError");
+          };
+        }""")
+        self.page.locator("#files").set_input_files([OTHER_PHOTO, {**PHOTO, "name": "bad.webp"}])
+        warning = self.page.locator("#date-warning")
+        expect(warning).to_contain_text("1 photo was taken")
+        expect(self.feedback).to_contain_text("Skipped 1")
+        self.page.get_by_role("button", name="Upload anyway").click()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        expect(warning).to_be_empty()
+        self.page.get_by_label("Add more").set_input_files(PHOTO)
+        expect(self.upload).to_have_text("Upload 1 photo")
+        expect(warning).to_be_empty()
+
     def test_add_photos_waits_for_selection_and_keeps_files_when_changing_events(self):
         walk = {**EVENT, "id": "walk", "title": "Walk"}
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [EVENT, walk]}))
@@ -1213,6 +1301,7 @@ class PhotoTests(BrowserTestCase):
         expect(skip).to_be_focused()
         skip.press("Enter")
         expect(self.upload).to_be_focused()
+        expect(self.upload).to_be_enabled()
         self.upload.press("Enter")
         expect(self.photos_heading).to_have_text("1 photo uploaded")
         expect(self.page.get_by_label("Add more")).to_be_focused()

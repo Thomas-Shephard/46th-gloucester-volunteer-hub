@@ -109,6 +109,7 @@
         </div>
         <div id="upload-summary" class="muted" role="status"></div>
         <div id="feedback" role="alert"></div>
+        <div id="date-warning" role="status"></div>
         <button type="button" id="skip-upload" class="skip" hidden>Skip to upload</button>
         <div id="file-list" class="file-list"></div>
         <button id="upload" class="primary" type="button" hidden>Upload photos</button>
@@ -131,7 +132,11 @@
       <span class="photo-status" role="img" hidden>
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path/></svg>
       </span>
-      <button class="remove" type="button">×</button>
+      <button class="remove" type="button" title="Remove photo">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
+        </svg>
+      </button>
     </div>
   </template>
   <template id="photo-preview">

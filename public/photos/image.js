@@ -2,18 +2,35 @@ import { exifReader } from "../assets/exif-reader.js";
 
 const CONVERSION_ERROR = "Couldn't convert this photo. Try exporting it as a JPEG.";
 
-async function captureTimes(file) {
+const londonDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London" });
+
+function captureDay(date, offset) {
+  if (date.startsWith("0000")) return;
+  const day = date.slice(0, 10).replaceAll(":", "-");
+  const timestamp = day + "T" + date.slice(11);
+  // Round-trip to reject dates that JavaScript rolls into the next month.
+  const calendar = new Date(timestamp + "Z");
+  if (!Number.isFinite(calendar.getTime()) || !calendar.toISOString().startsWith(timestamp)) return;
+  if (offset === undefined) return day;
+  if (!/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(offset)) return;
+  return londonDate.format(new Date(timestamp + offset));
+}
+
+export async function captureTimes(file) {
   const { exif = {} } = await exifReader.load(file).catch((cause) => {
     throw Error(CONVERSION_ERROR, { cause });
   });
   const date = exif.DateTimeOriginal?.value?.[0];
   const offset = exif.OffsetTimeOriginal?.value?.[0];
   const times = [];
-  if (typeof date === "string" && /^\d{4}:\d\d:\d\d \d\d:\d\d:\d\d$/.test(date))
+  let day;
+  if (typeof date === "string" && /^\d{4}:\d\d:\d\d \d\d:\d\d:\d\d$/.test(date)) {
     times.push([exif.DateTimeOriginal.id, date]);
+    day = captureDay(date, offset);
+  }
   if (typeof offset === "string" && /^[+-]\d\d:\d\d$/.test(offset))
     times.push([exif.OffsetTimeOriginal.id, offset]);
-  return times;
+  return { times, day };
 }
 
 function addCaptureTimes(jpeg, times) {
@@ -49,9 +66,10 @@ function addCaptureTimes(jpeg, times) {
   return new Blob([header, "Exif\0\0", bytes.subarray(0, tail), jpeg.slice(2)], { type: "image/jpeg" });
 }
 
-export async function preparePhoto(file) {
+export async function preparePhoto(file, capture) {
   const jpeg = await resizeJpeg(file, 4096, 0.9);
-  return addCaptureTimes(jpeg, await captureTimes(file));
+  if (capture?.error) throw capture.error;
+  return addCaptureTimes(jpeg, (capture ?? await captureTimes(file)).times);
 }
 
 export function photoPreview(file) {
