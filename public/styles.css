@@ -548,7 +548,7 @@ input[type="checkbox"] {
   background: #f4f9fc;
 }
 .event-date {
-  flex: 0 0 34px;
+  flex: 0 0 3.75rem;
   text-align: center;
   font-size: 1.1875rem;
   font-weight: 600;

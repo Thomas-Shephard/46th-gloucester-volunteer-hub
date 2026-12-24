@@ -24,9 +24,9 @@ export function createPicker(config, onChange) {
   const linkStatus = $("link-status");
   const confirmEvent = $("confirm-event");
   const london = { timeZone: "Europe/London" };
-  const shortDate = { ...london, day: "numeric", month: "short" };
-  const dateFormat = new Intl.DateTimeFormat("en-GB", shortDate);
-  const fullDate = new Intl.DateTimeFormat("en-GB", { ...shortDate, year: "numeric" });
+  const dayMonth = { ...london, day: "numeric", month: "long" };
+  const dateFormat = new Intl.DateTimeFormat("en-GB", dayMonth);
+  const fullDate = new Intl.DateTimeFormat("en-GB", { ...dayMonth, year: "numeric" });
   const londonDate = new Intl.DateTimeFormat("sv-SE", london);
   const now = new Date();
   const today = londonDate.format(now);
@@ -186,7 +186,8 @@ export function createPicker(config, onChange) {
       return;
     }
     if (request !== eventRequest) return;
-    renderEvents(data.events, year);
+    request.events = data.events.reverse();
+    renderEvents();
     if (linkedId) {
       const event = data.events.find((event) => event.id === linkedId);
       if (event) showSummary(event);
@@ -219,34 +220,32 @@ export function createPicker(config, onChange) {
   const jumpToday = $("jump-today");
   jumpToday.onclick = () => divider.focus();
 
-  function renderEvents(events, year) {
-    let firstUpcoming = null;
-    for (const event of events.reverse()) {
+  function renderEvents() {
+    const { events, year } = eventRequest;
+    const month = $("event-month").value;
+    divider.hidden = year !== Number(eventYear.max) || (!!month && month !== today.slice(5, 7));
+    list.replaceChildren(divider);
+    for (const event of events) {
       event.year = year;
       const start = new Date(event.startsAt);
-      const button = eventRow(event, start);
       const date = londonDate.format(start);
-      if (date >= today) firstUpcoming ??= button;
-      button.dataset.month = date.slice(5, 7);
+      const ongoing = !divider.hidden && date < today && Date.parse(event.endsAt) > now;
+      if (month && date.slice(5, 7) !== month && !ongoing) continue;
+      const button = eventRow(event, start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
       button.onclick = () => chooseDestination(event, eventRequest);
-      list.append(button);
+      list.insertBefore(button, date < today && !ongoing ? divider : null);
     }
-    list.insertBefore(divider, firstUpcoming);
     filterEvents();
   }
 
   function filterEvents() {
-    const search = $("search").value.trim().toLowerCase();
-    const words = search.split(/\s+/);
-    const month = $("event-month").value;
+    const words = $("search").value.trim().toLowerCase().split(/\s+/);
     for (const button of list.querySelectorAll(".event")) {
-      button.hidden =
-        (!!month && button.dataset.month !== month) || !words.every((word) => button.dataset.search.includes(word));
+      button.hidden = !words.every((word) => button.dataset.search.includes(word));
     }
     list.hidden = !list.querySelector(".event:not([hidden])");
     status.textContent = list.hidden ? "No events found." : "";
-    divider.hidden = eventYear.value !== eventYear.max || (!!month && month !== today.slice(5, 7));
     jumpToday.hidden = list.hidden || divider.hidden;
     if (!list.hidden) requestAnimationFrame(positionEvents);
   }
@@ -255,15 +254,14 @@ export function createPicker(config, onChange) {
     if (!eventRequest) return;
     eventRequest.needsPosition = !list.clientHeight;
     if (eventRequest.needsPosition) return;
-    if (!divider.hidden) {
-      list.scrollTop = divider.offsetTop - (list.clientHeight - divider.offsetHeight) / 2;
-    } else {
-      list.scrollTop = $("event-month").value ? 0 : list.scrollHeight;
-    }
+    list.scrollTop = divider.hidden ? 0 : divider.offsetTop - (list.clientHeight - divider.offsetHeight) / 2;
   }
 
   eventYear.onchange = () => loadEvents();
-  $("search").oninput = $("event-month").onchange = () => {
+  $("event-month").onchange = () => {
+    if (eventRequest?.events) renderEvents();
+  };
+  $("search").oninput = () => {
     if (list.childElementCount) filterEvents();
   };
   $("choose-existing").onchange = showMode;

@@ -324,17 +324,47 @@ class PhotoTests(BrowserTestCase):
 
     def test_event_list_opens_around_today_in_london(self):
         self.load_events_around_today()
-        expect(self.page.get_by_text("Today · 1 Jul")).to_be_in_viewport()
+        expect(self.page.get_by_text("Today · 1 July")).to_be_in_viewport()
         expect(self.page.get_by_text("Walk 06-30")).to_be_in_viewport()
         expect(self.page.get_by_text("Walk 07-02")).to_be_in_viewport()
         expect(self.page.locator("#events")).to_contain_text(
-            "Walk 06-30 Cubs Today · 1 Jul 1 Jul Camp", use_inner_text=True
+            "Walk 06-30 Cubs Today · 1 July 1 July Camp", use_inner_text=True
         )
+
+    def test_ongoing_camp_appears_before_events_starting_today(self):
+        self.page.clock.install(time="2024-07-02T12:00:00Z")
+        walk = {**EVENT, "id": "walk", "title": "Walk", "startsAt": "2024-07-02T08:00:00Z", "endsAt": None}
+        hike = {
+            **EVENT,
+            "id": "hike",
+            "title": "Hike",
+            "startsAt": "2024-07-01T14:00:00Z",
+            "endsAt": "2024-07-02T10:00:00Z",
+        }
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [walk, hike, EVENT]}))
+        self.page.goto("/photos/")
+        expect(self.page.locator("#events > *")).to_contain_text(["Hike", "Today", "Camp", "Walk"])
+
+    def test_ongoing_camp_is_available_in_both_months(self):
+        self.page.clock.install(time="2024-07-01T12:00:00Z")
+        camp = {**EVENT, "startsAt": "2024-06-29T09:00:00Z"}
+        walk = {**EVENT, "id": "walk", "title": "Walk", "startsAt": "2024-06-30T08:00:00Z", "endsAt": None}
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [walk, camp]}))
+        self.page.goto("/photos/")
+        month = self.page.get_by_role("combobox", name="Month")
+        month.select_option("06")
+        buttons = self.page.get_by_role("group", name="Events", exact=True).get_by_role("button")
+        expect(buttons).to_contain_text(["Camp", "Walk"])
+        month.select_option("07")
+        expect(buttons).to_have_count(1)
+        expect(buttons).to_contain_text("Camp")
+        month.select_option("")
+        expect(self.page.locator("#events > *")).to_contain_text(["Walk", "Today", "Camp"])
 
     def test_changing_a_shared_event_opens_near_today(self):
         self.load_events_around_today(EVENT_LINK)
         self.page.get_by_role("button", name="Change").click()
-        expect(self.page.get_by_text("Today · 1 Jul")).to_be_in_viewport()
+        expect(self.page.get_by_text("Today · 1 July")).to_be_in_viewport()
 
     def test_search_keeps_nearby_matches_and_keyboard_access_to_today(self):
         self.load_events_around_today()
@@ -360,6 +390,28 @@ class PhotoTests(BrowserTestCase):
             year.press("Tab")
         expect(self.page.get_by_role("button", name="Camp")).to_be_visible()
 
+    def test_previous_year_opens_at_the_first_event_in_tab_order(self):
+        self.page.clock.install(time="2025-01-01T12:00:00Z")
+        events = [
+            {
+                **EVENT,
+                "id": str(m),
+                "title": f"Walk {m}",
+                "startsAt": f"2024-{m:02}-01T10:00:00Z",
+                "endsAt": None,
+            }
+            for m in range(12, 0, -1)
+        ]
+        self.page.route("**/api/events?year=2024", lambda r: r.fulfill(json={"events": events}))
+        self.page.goto("/photos/")
+        year = self.page.get_by_role("spinbutton", name="Year")
+        year.fill("2024")
+        year.press("Tab")
+        first = self.page.get_by_role("button", name="January Walk")
+        expect(first).to_be_in_viewport()
+        self.page.get_by_role("searchbox").press("Tab")
+        expect(first).to_be_focused()
+
     def test_search_matches_all_words_across_event_and_section_in_any_order(self):
         self.page.goto("/photos/")
         search = self.page.get_by_role("searchbox")
@@ -373,7 +425,7 @@ class PhotoTests(BrowserTestCase):
     def test_event_filters_use_london_dates(self):
         self.page.goto("/photos/")
         self.page.get_by_role("combobox", name="Month").select_option("07")
-        expect(self.page.get_by_role("button", name="Camp")).to_contain_text("1 \u2013 3 Jul")
+        expect(self.page.get_by_role("button", name="Camp")).to_contain_text("1 \u2013 3 July")
         self.page.get_by_role("combobox", name="Month").select_option("06")
         expect(self.page.get_by_role("button", name="Camp")).to_be_hidden()
 
@@ -414,7 +466,7 @@ class PhotoTests(BrowserTestCase):
         self.page.get_by_role("button", name="Hill walk").click()
         expect(self.page.get_by_role("heading", name="Hill walk")).to_be_visible()
         expect(self.page.get_by_role("button", name="Share", exact=True)).to_be_hidden()
-        expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
+        expect(self.page.locator("#destination-details")).to_contain_text("1 June 2024")
 
     def test_html_event_responses_show_retry_guidance(self):
         for status in (200, 502):
@@ -540,7 +592,7 @@ class PhotoTests(BrowserTestCase):
         results = self.page.get_by_role("group", name="Select an existing event")
         expect(results.get_by_role("button")).to_have_count(1)
         results.get_by_role("button", name="Camp").click()
-        expect(self.page.locator("#destination-details")).to_contain_text("1 Jun 2024")
+        expect(self.page.locator("#destination-details")).to_contain_text("1 June 2024")
         change = self.page.get_by_role("button", name="Change")
         expect(change).to_be_focused()
         change.click()
