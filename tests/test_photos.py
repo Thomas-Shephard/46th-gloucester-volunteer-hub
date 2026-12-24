@@ -93,6 +93,7 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.get_by_role("heading", name="Upload photos")).to_be_visible()
         self.page.keyboard.press("Tab")
         self.page.keyboard.press("Enter")
+        expect(self.page).to_have_url("https://hub.test/photos/")
         self.page.keyboard.press("Tab")
         expect(self.page.get_by_role("radio", name="Existing event")).to_be_focused()
 
@@ -279,12 +280,14 @@ class PhotoTests(BrowserTestCase):
         self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
         self.page.goto(ALBUM_LINK)
         self.page.get_by_role("button", name="Change").click()
-        self.page.get_by_label("Event name", exact=True).fill("Another picnic")
+        name = self.page.get_by_label("Event name", exact=True)
+        name.fill("Another picnic")
         self.page.go_back()
         expect(self.page).to_have_url("https://hub.test" + ALBUM_LINK)
         expect(self.page.get_by_role("heading", name="Picnic")).to_be_visible()
         self.page.go_forward()
-        expect(self.page.get_by_label("Event name", exact=True)).to_have_value("Another picnic")
+        expect(name).to_be_focused()
+        expect(name).to_have_value("Another picnic")
 
     def test_back_reopens_a_shared_album_after_reloading_the_chooser(self):
         self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
@@ -632,11 +635,14 @@ class PhotoTests(BrowserTestCase):
         expect(self.page.locator("#destination-title")).to_have_text("Walk")
         self.assertEqual(len(calls), 1)
 
-    def test_change_refreshes_expired_drive_choices_but_reuses_recent_results(self):
+    def open_drive_event_list(self):
         self.page.clock.install(time="2024-07-01T12:00:00Z")
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [REFRESHED]}))
         self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": [SAVED]}), times=1)
         self.page.goto("/photos/")
+
+    def test_change_refreshes_expired_drive_choices_but_reuses_recent_results(self):
+        self.open_drive_event_list()
         row = self.page.locator(".event")
         change = self.page.get_by_role("button", name="Change")
         row.click()
@@ -646,6 +652,15 @@ class PhotoTests(BrowserTestCase):
         self.page.clock.fast_forward(61 * 60 * 1000)
         change.click()
         expect(row).to_contain_text("Hill walk")
+
+    def test_forward_refreshes_an_expired_drive_album(self):
+        self.open_drive_event_list()
+        self.page.get_by_role("button", name="Walk").click()
+        self.page.go_back()
+        expect(self.page.get_by_role("searchbox")).to_be_visible()
+        self.page.clock.fast_forward(61 * 60 * 1000)
+        self.page.go_forward()
+        expect(self.page.get_by_role("button", name="Hill walk")).to_be_visible()
 
     def test_idle_drive_choices_refresh_before_selection(self):
         self.page.clock.install(time="2024-07-01T12:00:00Z")
@@ -1219,44 +1234,6 @@ class PhotoTests(BrowserTestCase):
         expect(self.upload).to_have_text("Upload 1 photo")
         expect(self.summary).to_be_empty()
 
-    def track_transfers(self):
-        transfers = []
-
-        def transfer(route):
-            transfers.append(route.request.method)
-            route.fulfill(status=200)
-
-        self.page.route("/drive", transfer)
-        return transfers
-
-    def skip_retry_delays(self):
-        self.page.evaluate("""
-            window.retryDelays = [];
-            const schedule = window.setTimeout;
-            window.setTimeout = (callback, delay, ...args) => {
-                if (delay !== 1000 && delay !== 2000) return schedule(callback, delay, ...args);
-                window.retryDelays.push(delay);
-                return schedule(callback, 0, ...args);
-            };
-        """)
-
-    def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
-        transfers = self.track_transfers()
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
-        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=503), times=1)
-        self.page.route("/api/uploads/start", lambda r: r.abort(), times=1)
-        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
-        self.page.route("/api/uploads/complete", lambda r: r.abort(), times=1)
-
-        self.page.goto(EVENT_LINK)
-        self.page.locator("#files").set_input_files(PHOTO)
-        self.skip_retry_delays()
-        self.upload.click()
-        expect(self.photos_heading).to_have_text("1 photo uploaded")
-        self.assertEqual(self.page.evaluate("window.retryDelays"), [1000, 2000, 1000])
-        self.assertEqual(transfers, ["PUT"])
-        expect(self.feedback).to_be_empty()
-
     def test_jumping_back_to_a_shared_album_clears_another_event_upload(self):
         self.mock_successful_upload()
         self.page.route("/api/album-links/" + ALBUM_ID, lambda r: r.fulfill(json=ALBUM))
@@ -1336,6 +1313,44 @@ class PhotoTests(BrowserTestCase):
         expect(self.photos_heading).to_be_visible()
         self.page.get_by_role("button", name="Change").click()
         expect(self.page.get_by_role("searchbox")).to_be_visible()
+
+    def track_transfers(self):
+        transfers = []
+
+        def transfer(route):
+            transfers.append(route.request.method)
+            route.fulfill(status=200)
+
+        self.page.route("/drive", transfer)
+        return transfers
+
+    def skip_retry_delays(self):
+        self.page.evaluate("""
+            window.retryDelays = [];
+            const schedule = window.setTimeout;
+            window.setTimeout = (callback, delay, ...args) => {
+                if (delay !== 1000 && delay !== 2000) return schedule(callback, delay, ...args);
+                window.retryDelays.push(delay);
+                return schedule(callback, 0, ...args);
+            };
+        """)
+
+    def test_start_and_verification_retry_automatically_without_resending_the_photo(self):
+        transfers = self.track_transfers()
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(json=SESSION))
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=503), times=1)
+        self.page.route("/api/uploads/start", lambda r: r.abort(), times=1)
+        self.page.route("/api/uploads/complete", lambda r: r.fulfill(json=VERIFIED))
+        self.page.route("/api/uploads/complete", lambda r: r.abort(), times=1)
+
+        self.page.goto(EVENT_LINK)
+        self.page.locator("#files").set_input_files(PHOTO)
+        self.skip_retry_delays()
+        self.upload.click()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        self.assertEqual(self.page.evaluate("window.retryDelays"), [1000, 2000, 1000])
+        self.assertEqual(transfers, ["PUT"])
+        expect(self.feedback).to_be_empty()
 
     def test_retry_verifies_the_existing_receipt_without_resending_the_photo(self):
         transfers = self.track_transfers()
