@@ -25,7 +25,13 @@ async function start() {
     }
     $("uploads-disabled").hidden = config.uploads_enabled;
     picker = createPicker(config, selectionChanged);
+    history.replaceState(null, "");
     await picker.open(current.searchParams);
+    window.onpopstate = ({ state }) => {
+      if (viewer.open) viewer.close();
+      picker.restore(state?.view);
+      if (state?.preview && previewEntry && picker.selected) openPreview(previewEntry);
+    };
     updateControls();
     $("workspace").hidden = false;
   } catch {
@@ -76,7 +82,18 @@ function updateControls() {
 
 const viewer = $("photo-viewer");
 const fullPhoto = $("full-photo");
+let previewEntry;
+
+function openPreview(entry) {
+  previewEntry = entry;
+  fullPhoto.alt = entry.file.name;
+  fullPhoto.src = URL.createObjectURL(entry.file);
+  viewer.showModal();
+}
+
 viewer.onclose = () => {
+  if (viewer.open) return;
+  if (history.state?.preview) history.back();
   URL.revokeObjectURL(fullPhoto.src);
   fullPhoto.removeAttribute("src");
 };
@@ -93,9 +110,8 @@ function showThumbnail(entry, preview) {
   entry.url = URL.createObjectURL(preview);
   img.src = entry.url;
   button.onclick = () => {
-    fullPhoto.alt = entry.file.name;
-    fullPhoto.src = URL.createObjectURL(entry.file);
-    viewer.showModal();
+    history.pushState({ ...history.state, preview: true }, "");
+    openPreview(entry);
   };
   fallback.replaceWith(button);
 }
@@ -119,6 +135,7 @@ function addRow(file, extension) {
 }
 
 function removeRow(entry) {
+  if (previewEntry === entry) previewEntry = null;
   if (entry.url) URL.revokeObjectURL(entry.url);
   entry.row.remove();
 }
@@ -210,6 +227,7 @@ dropzone.ondrop = (event) => {
   addFiles(event.dataTransfer.files);
 };
 
+$("skip-content").onclick = () => $("upload-heading").focus();
 $("skip-upload").onclick = () => $("upload").focus();
 
 $("upload").onclick = async () => {
