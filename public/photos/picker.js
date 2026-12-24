@@ -221,6 +221,7 @@ export function createPicker(config, onChange) {
   jumpToday.onclick = () => divider.focus();
 
   function renderEvents() {
+    const renderTime = Date.now();
     const { events, year } = eventRequest;
     const month = $("event-month").value;
     divider.hidden = year !== Number(eventYear.max) || (!!month && month !== today.slice(5, 7));
@@ -229,7 +230,7 @@ export function createPicker(config, onChange) {
       event.year = year;
       const start = new Date(event.startsAt);
       const date = londonDate.format(start);
-      const ongoing = !divider.hidden && date < today && Date.parse(event.endsAt) > now;
+      const ongoing = !divider.hidden && date < today && Date.parse(event.endsAt) > renderTime;
       if (month && date.slice(5, 7) !== month && !ongoing) continue;
       const button = eventRow(event, start);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
