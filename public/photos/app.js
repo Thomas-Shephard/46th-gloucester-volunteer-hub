@@ -232,7 +232,10 @@ dropzone.ondrop = (event) => {
   addFiles(event.dataTransfer.files);
 };
 
-$("skip-content").onclick = () => $("upload-heading").focus();
+$("skip-content").onclick = (event) => {
+  event.preventDefault();
+  $("upload-heading").focus();
+};
 $("skip-upload").onclick = () => $("upload").focus();
 
 $("upload").onclick = async () => {
