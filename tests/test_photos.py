@@ -1284,6 +1284,33 @@ class PhotoTests(BrowserTestCase):
         self.page.go_back()
         return delayed[0]
 
+    def test_back_can_leave_a_failed_upload_after_warning(self):
+        self.page.goto("/")
+        batch = self.go_back_during_upload()
+        self.page.route("/api/uploads/start", lambda r: r.fulfill(status=403))
+        batch.fallback()
+        expect(self.photos_heading).to_have_text("1 photo remaining")
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        with self.page.expect_event("dialog") as warning:
+            self.page.go_back()
+        self.assertEqual(warning.value.type, "beforeunload")
+        expect(self.page).to_have_url("https://hub.test/")
+
+    def test_forward_keeps_the_shared_link_during_upload(self):
+        self.mock_successful_upload()
+        delayed = []
+        self.page.route("**/api/uploads/batch*", delayed.append)
+        self.page.goto(EVENT_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        self.page.go_back()
+        self.page.locator("#files").set_input_files(PHOTO)
+        with self.page.expect_request("**/api/uploads/batch*"):
+            self.upload.click()
+        self.page.go_forward()
+        delayed[0].fallback()
+        expect(self.photos_heading).to_have_text("1 photo uploaded")
+        expect(self.page).to_have_url("https://hub.test" + EVENT_LINK)
+
     def test_change_after_navigating_back_and_forward_during_upload(self):
         batch = self.go_back_during_upload()
         self.page.go_forward()

@@ -89,6 +89,7 @@ const fullPhoto = $("full-photo");
 let previewEntry;
 
 function openPreview(entry) {
+  if (fullPhoto.src) URL.revokeObjectURL(fullPhoto.src);
   previewEntry = entry;
   fullPhoto.alt = entry.file.name;
   fullPhoto.src = URL.createObjectURL(entry.file);
@@ -96,7 +97,7 @@ function openPreview(entry) {
 }
 
 viewer.onclose = () => {
-  if (viewer.open) return;
+  if (viewer.open || !fullPhoto.src) return;
   if (history.state?.preview) history.back();
   URL.revokeObjectURL(fullPhoto.src);
   fullPhoto.removeAttribute("src");
@@ -114,6 +115,7 @@ function showThumbnail(entry, preview) {
   entry.url = URL.createObjectURL(preview);
   img.src = entry.url;
   button.onclick = () => {
+    if (!history.state) history.replaceState({ view: "batch" }, "");
     history.pushState({ ...history.state, preview: true }, "");
     openPreview(entry);
   };
