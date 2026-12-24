@@ -82,6 +82,10 @@ button[aria-disabled="true"] {
   clip-path: inset(50%);
 }
 
+button.skip:focus {
+  position: static;
+}
+
 main {
   max-width: 800px;
   margin: 32px auto 64px;
@@ -537,7 +541,7 @@ input[type="checkbox"] {
 .event:not([hidden]) ~ .event {
   border-top: 1px solid #e8eef2;
 }
-.today:not([hidden]) + .event {
+:nth-child(1 of .today:not([hidden]) ~ .event:not([hidden])) {
   border-top: 0;
 }
 .today:focus-visible,
@@ -656,10 +660,6 @@ label.text-button {
 }
 
 /* Selected photos */
-#jump-today:focus,
-#skip-upload:focus {
-  position: static;
-}
 .file-list {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
