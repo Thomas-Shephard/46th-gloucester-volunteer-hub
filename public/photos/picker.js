@@ -27,7 +27,9 @@ export function createPicker(config, onChange) {
   const shortDate = { ...london, day: "numeric", month: "short" };
   const dateFormat = new Intl.DateTimeFormat("en-GB", shortDate);
   const fullDate = new Intl.DateTimeFormat("en-GB", { ...shortDate, year: "numeric" });
-  const monthFormat = new Intl.DateTimeFormat("en-GB", { ...london, month: "2-digit" });
+  const londonDate = new Intl.DateTimeFormat("sv-SE", london);
+  const now = new Date();
+  const today = londonDate.format(now);
   const startFormat = new Intl.DateTimeFormat("en-GB", { ...london, dateStyle: "long", timeStyle: "short" });
 
   async function open(params) {
@@ -40,9 +42,9 @@ export function createPicker(config, onChange) {
       sectionsField.append(label);
     }
     albumDate.min = config.founding_year + "-01-01";
-    albumDate.max = new Date().toLocaleDateString("sv-SE", london);
+    albumDate.max = today;
     eventYear.min = config.founding_year;
-    eventYear.max = albumDate.max.slice(0, 4);
+    eventYear.max = today.slice(0, 4);
     eventYear.value = eventYear.max;
     for (let year = eventYear.valueAsNumber; year >= config.founding_year; year--) {
       albumYear.add(new Option(year, year));
@@ -157,7 +159,11 @@ export function createPicker(config, onChange) {
   let eventRequest;
   async function loadEvents(linkedId) {
     const year = eventYear.valueAsNumber;
-    if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) return;
+    if (eventRequest?.year === year && Date.now() < eventRequest.refreshAt) {
+      if (eventRequest.needsPosition) positionEvents();
+      return;
+    }
+    jumpToday.hidden = true;
     list.replaceChildren();
     if (!eventYear.checkValidity()) {
       eventRequest = null;
@@ -206,28 +212,54 @@ export function createPicker(config, onChange) {
     return button;
   }
 
+  const divider = document.createElement("div");
+  divider.className = "today";
+  divider.textContent = "Today · " + dateFormat.format(now);
+  divider.tabIndex = -1;
+  const jumpToday = $("jump-today");
+  jumpToday.onclick = () => divider.focus();
+
   function renderEvents(events, year) {
-    for (const event of events) {
+    let firstUpcoming = null;
+    for (const event of events.reverse()) {
       event.year = year;
       const start = new Date(event.startsAt);
       const button = eventRow(event, start);
-      button.dataset.month = monthFormat.format(start);
+      const date = londonDate.format(start);
+      if (date >= today) firstUpcoming ??= button;
+      button.dataset.month = date.slice(5, 7);
       button.dataset.search = (event.title + " " + (event.sections.join(" ") || "Whole Group")).toLowerCase();
       button.onclick = () => chooseDestination(event, eventRequest);
       list.append(button);
     }
+    list.insertBefore(divider, firstUpcoming);
     filterEvents();
   }
 
   function filterEvents() {
-    const words = $("search").value.toLowerCase().trim().split(/\s+/);
+    const search = $("search").value.trim().toLowerCase();
+    const words = search.split(/\s+/);
     const month = $("event-month").value;
-    for (const button of list.children) {
+    for (const button of list.querySelectorAll(".event")) {
       button.hidden =
         (!!month && button.dataset.month !== month) || !words.every((word) => button.dataset.search.includes(word));
     }
     list.hidden = !list.querySelector(".event:not([hidden])");
     status.textContent = list.hidden ? "No events found." : "";
+    divider.hidden = eventYear.value !== eventYear.max || (!!month && month !== today.slice(5, 7));
+    jumpToday.hidden = list.hidden || divider.hidden;
+    if (!list.hidden) requestAnimationFrame(positionEvents);
+  }
+
+  function positionEvents() {
+    if (!eventRequest) return;
+    eventRequest.needsPosition = !list.clientHeight;
+    if (eventRequest.needsPosition) return;
+    if (!divider.hidden) {
+      list.scrollTop = divider.offsetTop - (list.clientHeight - divider.offsetHeight) / 2;
+    } else {
+      list.scrollTop = $("event-month").value ? 0 : list.scrollHeight;
+    }
   }
 
   eventYear.onchange = () => loadEvents();

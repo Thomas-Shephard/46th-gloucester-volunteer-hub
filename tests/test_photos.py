@@ -311,6 +311,44 @@ class PhotoTests(BrowserTestCase):
         expect(share).to_be_focused()
         expect(share).to_be_enabled()
 
+    def load_events_around_today(self, url="/photos/"):
+        self.page.clock.install(time="2024-06-30T23:15:00Z")
+        dates = [f"07-{day:02}" for day in range(8, 1, -1)] + [f"06-{day}" for day in range(30, 23, -1)]
+        events = [
+            {**EVENT, "id": day, "title": f"Walk {day}", "startsAt": f"2024-{day}T10:00:00Z", "endsAt": None}
+            for day in dates
+        ]
+        events.insert(7, EVENT)
+        self.page.route("**/api/events?*", lambda r: r.fulfill(json={"events": events}))
+        self.page.goto(url)
+
+    def test_event_list_opens_around_today_in_london(self):
+        self.load_events_around_today()
+        expect(self.page.get_by_text("Today · 1 Jul")).to_be_in_viewport()
+        expect(self.page.get_by_text("Walk 06-30")).to_be_in_viewport()
+        expect(self.page.get_by_text("Walk 07-02")).to_be_in_viewport()
+        expect(self.page.locator("#events")).to_contain_text(
+            "Walk 06-30 Cubs Today · 1 Jul 1 Jul Camp", use_inner_text=True
+        )
+
+    def test_changing_a_shared_event_opens_near_today(self):
+        self.load_events_around_today(EVENT_LINK)
+        self.page.get_by_role("button", name="Change").click()
+        expect(self.page.get_by_text("Today · 1 Jul")).to_be_in_viewport()
+
+    def test_search_keeps_nearby_matches_and_keyboard_access_to_today(self):
+        self.load_events_around_today()
+        search = self.page.get_by_role("searchbox")
+        search.fill("walk")
+        expect(self.page.get_by_text("Walk 06-30")).to_be_in_viewport()
+        expect(self.page.get_by_text("Walk 07-02")).to_be_in_viewport()
+        search.press("Tab")
+        jump = self.page.get_by_role("button", name="Jump to today")
+        expect(jump).to_be_focused()
+        jump.press("Enter")
+        self.page.keyboard.press("Tab")
+        expect(self.page.get_by_role("button", name="Walk 07-02")).to_be_focused()
+
     def test_changing_year_loads_events_for_the_selected_year(self):
         self.page.clock.install(time="2025-01-01T12:00:00Z")
         self.page.route("**/api/events?year=2025", lambda r: r.fulfill(json={"events": []}))

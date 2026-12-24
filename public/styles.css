@@ -497,10 +497,27 @@ input[type="checkbox"] {
 
 /* Event list */
 .events {
+  position: relative;
   max-height: 280px;
   overflow-y: auto;
   border: 1px solid #dce4e9;
   border-radius: 10px;
+}
+.today {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 14px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--link);
+}
+.today::before,
+.today::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #c4dcea;
 }
 .event {
   width: 100%;
@@ -520,6 +537,10 @@ input[type="checkbox"] {
 .event:not([hidden]) ~ .event {
   border-top: 1px solid #e8eef2;
 }
+.today:not([hidden]) + .event {
+  border-top: 0;
+}
+.today:focus-visible,
 .event:focus-visible {
   outline-offset: -3px;
 }
@@ -635,6 +656,7 @@ label.text-button {
 }
 
 /* Selected photos */
+#jump-today:focus,
 #skip-upload:focus {
   position: static;
 }
