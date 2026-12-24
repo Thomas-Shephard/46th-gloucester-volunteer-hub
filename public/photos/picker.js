@@ -7,6 +7,10 @@ const REFRESH_AFTER = 55 * 60 * 1000;
 
 export function createPicker(config, onChange) {
   let selected = null;
+  const initialUrl = location.href;
+  let linkedChoice;
+  let lastChoice;
+  let expiresAt;
   const eventYear = $("event-year");
   const status = $("events-status");
   const list = $("events");
@@ -78,7 +82,7 @@ export function createPicker(config, onChange) {
     albumYear.value = album.year;
     albumDate.value = album.date || "";
     yearOnly.checked = !album.date;
-    showSummary({ album, title: album.name, folder_url });
+    openLink({ album, title: album.name, folder_url });
   }
 
   function showMode() {
@@ -111,7 +115,10 @@ export function createPicker(config, onChange) {
 
   function chooseDestination(choice, request) {
     if (choice.existing && Date.now() >= request.refreshAt) return showChooser();
-    clearSharedLink();
+    if (location.search) history.replaceState(null, "", chooserUrl());
+    lastChoice = choice;
+    expiresAt = choice.existing ? request.refreshAt : Infinity;
+    history.pushState({ view: "event" }, "");
     $("notice").textContent = "";
     showSummary(choice);
   }
@@ -143,18 +150,40 @@ export function createPicker(config, onChange) {
     field.focus();
   }
 
-  function clearSharedLink() {
+  function chooserUrl() {
     const url = new URL(location.href);
-    if (url.searchParams.has("event") || url.searchParams.has("album")) {
-      for (const key of ["event", "year", "album"]) url.searchParams.delete(key);
-      history.replaceState(history.state, "", url);
-    }
+    for (const key of ["event", "year", "album"]) url.searchParams.delete(key);
+    return url;
   }
 
   change.onclick = () => {
-    clearSharedLink();
+    if (history.state?.view === "event") return history.back();
+    if (selected === linkedChoice) history.pushState(null, "", chooserUrl());
+    else history.replaceState(null, "", chooserUrl());
     showChooser();
   };
+
+  function restore(view, hasPendingPhotos) {
+    if (view === "batch" && selected) return;
+    const choice = view === "linked" ? linkedChoice : view === "event" ? lastChoice : null;
+    if (choice === selected) return;
+    if (change.disabled) {
+      // A batch in progress must stay with its original event, including on Retry.
+      if (selected === linkedChoice) history.replaceState({ view: "linked" }, "", initialUrl);
+      else history.replaceState(null, "", chooserUrl());
+      return;
+    }
+    if (view === "linked" && !linkedChoice && !hasPendingPhotos) return location.reload();
+    if (choice && (choice === linkedChoice || Date.now() < expiresAt)) return showSummary(choice);
+    if (view) history.replaceState(null, "", chooserUrl());
+    showChooser();
+  }
+
+  function openLink(choice) {
+    linkedChoice = choice;
+    history.replaceState({ view: "linked" }, "");
+    showSummary(choice);
+  }
 
   let eventRequest;
   async function loadEvents(linkedId) {
@@ -190,7 +219,7 @@ export function createPicker(config, onChange) {
     renderEvents();
     if (linkedId) {
       const event = data.events.find((event) => event.id === linkedId);
-      if (event) showSummary(event);
+      if (event) openLink(event);
       else $("notice").textContent = "This event isn't available. Choose another event.";
     }
   }
@@ -438,6 +467,7 @@ export function createPicker(config, onChange) {
 
   return {
     open,
+    restore,
     setFolder(url) {
       if (selected.folder_url === url) return;
       selected.folder_url = url;
