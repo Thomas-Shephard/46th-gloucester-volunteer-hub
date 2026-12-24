@@ -82,6 +82,10 @@ button[aria-disabled="true"] {
   clip-path: inset(50%);
 }
 
+button.skip:focus {
+  position: static;
+}
+
 main {
   max-width: 800px;
   margin: 32px auto 64px;
@@ -497,10 +501,27 @@ input[type="checkbox"] {
 
 /* Event list */
 .events {
+  position: relative;
   max-height: 280px;
   overflow-y: auto;
   border: 1px solid #dce4e9;
   border-radius: 10px;
+}
+.today {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 14px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--link);
+}
+.today::before,
+.today::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #c4dcea;
 }
 .event {
   width: 100%;
@@ -520,6 +541,10 @@ input[type="checkbox"] {
 .event:not([hidden]) ~ .event {
   border-top: 1px solid #e8eef2;
 }
+:nth-child(1 of .today:not([hidden]) ~ .event:not([hidden])) {
+  border-top: 0;
+}
+.today:focus-visible,
 .event:focus-visible {
   outline-offset: -3px;
 }
@@ -527,7 +552,7 @@ input[type="checkbox"] {
   background: #f4f9fc;
 }
 .event-date {
-  flex: 0 0 34px;
+  flex: 0 0 3.75rem;
   text-align: center;
   font-size: 1.1875rem;
   font-weight: 600;
@@ -635,9 +660,6 @@ label.text-button {
 }
 
 /* Selected photos */
-#skip-upload:focus {
-  position: static;
-}
 .file-list {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
