@@ -8,6 +8,6 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "exifreader": "4.58.0",
-    "wrangler": "4.175.0"
+    "wrangler": "4.176.0"
   }
 }
