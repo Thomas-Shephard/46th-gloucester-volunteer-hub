@@ -97,11 +97,14 @@ export function createPicker(config, onChange) {
 
   let startTimer;
   let startsAt;
+  let firstDay, lastDay;
   function selectDestination(choice) {
     selected = choice;
     share.hidden = !(choice?.id || (config.uploads_enabled && choice?.album));
     linkStatus.textContent = "";
     startsAt = Date.parse(choice?.startsAt);
+    firstDay = choice?.startsAt ? londonDate.format(startsAt) : choice?.album?.date;
+    lastDay = choice?.endsAt ? londonDate.format(new Date(choice.endsAt)) : null;
     clearTimeout(startTimer);
     function updateStart() {
       const remaining = startsAt - Date.now();
@@ -473,6 +476,11 @@ export function createPicker(config, onChange) {
       selected.folder_url = url;
       eventRequest = null;
       lookup = null;
+    },
+    outsideEvent(day) {
+      if (!day || !selected) return false;
+      if (!firstDay) return Number(day.slice(0, 4)) !== (selected.album ?? selected).year;
+      return day < firstDay || (lastDay !== null && day > lastDay);
     },
     get future() { return startsAt > Date.now(); },
     get selected() { return selected; },

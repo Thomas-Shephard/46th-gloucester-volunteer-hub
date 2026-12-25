@@ -59,7 +59,7 @@ button:disabled {
   opacity: 0.5;
 }
 
-button[aria-disabled="true"] {
+.text-button[aria-disabled="true"] {
   cursor: default;
   color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
@@ -699,12 +699,28 @@ label.text-button {
   padding: 0;
   line-height: 1;
 }
-.remove {
-  font-size: 22px;
-  font-weight: 400;
-}
 .photo-status {
   pointer-events: none;
+}
+#date-warning:not(:empty) {
+  margin-top: 12px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #fff3d6;
+  color: #684000;
+  font-weight: 600;
+}
+.date-mismatch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid #b87400;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px white;
+  pointer-events: none;
+}
+.date-mismatch .preview:focus-visible {
+  outline-offset: -7px;
 }
 .photo-status[data-state="uploaded"] {
   background: #176b48;
@@ -758,6 +774,9 @@ label.text-button {
 }
 
 /* Upload status */
+#upload[aria-disabled="true"] {
+  cursor: default;
+}
 #upload {
   margin-top: 16px;
 }

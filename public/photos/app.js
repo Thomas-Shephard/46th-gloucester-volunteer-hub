@@ -53,9 +53,26 @@ function updateProgress() {
     percent === 100 && done < files.length ? "Verifying photos..." : `${done} of ${files.length} complete`;
 }
 
+function updateDateWarnings(checking) {
+  let count = 0;
+  for (const entry of files) {
+    const mismatch = !checking && !uploading && !albumTicket && picker.outsideEvent(entry.capture?.day);
+    entry.row.classList.toggle("date-mismatch", mismatch);
+    entry.remove.ariaDescription = mismatch ? "Taken outside the event dates" : null;
+    if (mismatch) count++;
+  }
+  const warning = $("date-warning");
+  const subject = count === 1 ? "1 photo was" : count + " photos were";
+  const text = count ? subject + " taken outside the event dates. Check you've selected the right event." : "";
+  if (warning.textContent !== text) warning.textContent = text;
+  return count;
+}
+
 function updateControls() {
   $("add-photos").hidden = !picker.selected || picker.future;
   const complete = files.every((entry) => entry.outcome);
+  const checking = files.some((entry) => entry.capture === undefined);
+  const mismatches = updateDateWarnings(checking);
   const locked = uploading || (!!albumTicket && !complete);
   const canChoose = config.uploads_enabled && !locked;
   $("change-destination").disabled = locked;
@@ -74,8 +91,12 @@ function updateControls() {
   for (const button of document.querySelectorAll(".remove")) button.hidden = uploading || !!albumTicket;
   $("upload").hidden = uploading || !config.uploads_enabled || complete;
   $("upload").disabled = $("upload").hidden || signingOut || $("add-photos").hidden;
+  $("upload").ariaDisabled = checking ? "true" : null;
   $("skip-upload").hidden = $("upload").disabled;
-  $("upload").textContent = albumTicket ? "Retry" : "Upload " + count;
+  let label = "Upload " + count;
+  if (checking) label = "Checking dates...";
+  if (mismatches) label = "Upload anyway";
+  $("upload").textContent = albumTicket ? "Retry" : label;
   $("sign-out").disabled = uploading || signingOut;
   const folder = picker.selected?.folder_url;
   $("album-link").hidden = !folder;
@@ -124,11 +145,11 @@ function showThumbnail(entry, preview) {
 
 function addRow(file, extension) {
   const row = $("photo-row").content.firstElementChild.cloneNode(true);
-  const entry = { file, row, status: row.querySelector(".photo-status") };
+  const remove = row.querySelector(".remove");
+  const entry = { file, row, remove, status: row.querySelector(".photo-status") };
   row.querySelector(".thumb").textContent = extension.slice(1).toUpperCase();
   row.title = file.name;
-  const remove = row.querySelector(".remove");
-  remove.setAttribute("aria-label", "Remove " + file.name);
+  remove.ariaLabel = "Remove " + file.name;
   remove.onclick = () => {
     const neighbour = row.nextElementSibling ?? row.previousElementSibling;
     removeRow(entry);
@@ -159,11 +180,13 @@ function selectionChanged() {
   updateControls();
 }
 
+let metadata = Promise.resolve();
 let thumbnails = Promise.resolve();
 
 function addFiles(incoming) {
   if ($("files").disabled || !incoming.length) return;
   let skipped = 0;
+  const added = [];
   for (const file of incoming) {
     const dot = file.name.lastIndexOf(".");
     const ext = file.name.slice(dot).toLowerCase();
@@ -180,9 +203,11 @@ function addFiles(incoming) {
     if (albumTicket) clearSelection();
     const entry = addRow(file, ext);
     files.push(entry);
+    added.push(entry);
     thumbnails = thumbnails.then(() => makeThumbnail(entry)).catch(console.error);
   }
   selectionChanged();
+  if (added.length) metadata = metadata.then(() => checkDates(added));
   if (skipped)
     $("feedback").textContent =
       `Skipped ${skipped} file(s). Choose up to ${config.max_files} JPEG, PNG, HEIC or HEIF photos, ` +
@@ -195,6 +220,19 @@ async function loadImageTools() {
   } catch (cause) {
     throw new Error("Couldn't load the photo tools. Reload the page and select your photos again.", { cause });
   }
+}
+
+async function checkDates(added) {
+  await uploadQueue(added, async (entry) => {
+    if (!entry.row.isConnected) return;
+    try {
+      const tools = await loadImageTools();
+      entry.capture = await tools.captureTimes(entry.file).catch(() => tools.captureTimes(entry.file));
+    } catch (error) {
+      entry.capture = { error };
+    }
+  });
+  if (added.some((entry) => entry.row.isConnected)) updateControls();
 }
 
 async function makeThumbnail(entry) {
@@ -239,7 +277,7 @@ $("skip-content").onclick = (event) => {
 $("skip-upload").onclick = () => $("upload").focus();
 
 $("upload").onclick = async () => {
-  if (uploading || signingOut) return;
+  if (uploading || signingOut || $("upload").ariaDisabled === "true") return;
   if (albumTicket) {
     for (const entry of files) if (!entry.outcome) entry.progress = 0;
   }
@@ -389,7 +427,7 @@ async function uploadPhoto(entry, requestUpload, preparePhoto) {
       entry.receipt = null;
     }
   }
-  const copy = await preparePhoto(entry.file);
+  const copy = await preparePhoto(entry.file, entry.capture);
   const session = await requestUpload({
     album: albumTicket,
     size: copy.size,
