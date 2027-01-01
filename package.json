@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run exif && node tools/build.js",
-    "dev": "npm run exif && uv run pywrangler dev --local --assets public",
+    "build": "npm run prepare-worker && node tools/build.js",
+    "dev": "npm run prepare-worker && wrangler dev --local --assets public",
+    "prepare-worker": "npm run exif && uv run --locked python tools/sync_worker.py",
     "exif": "esbuild tools/exif-reader.js --bundle --format=esm --minify --outfile=public/assets/exif-reader.js"
   },
   "devDependencies": {

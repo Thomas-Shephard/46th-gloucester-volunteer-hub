@@ -15,6 +15,9 @@ npx wrangler d1 migrations apply UPLOADS --local
 npm run dev
 ```
 
+Both `npm run dev` and `npm run build` generate `pylock.toml` from `uv.lock` and sync the Worker packages.
+If Pywrangler needs a different wheel, verify its version and SHA-256 against the Pyodide release before updating [the Worker pins](tools/sync_worker.py).
+
 ## Tests
 
 Browser tests use the production assets in `dist`. Rebuild after editing files in `public`.
@@ -27,7 +30,7 @@ uv run --locked ty check
 uv run --locked playwright install --only-shell chromium
 uv run --locked python -m unittest discover -b -s tests
 node --test tests/*.test.cjs
-uv run --locked pywrangler sync
+npx --no-install wrangler deploy --dry-run
 node --test tests/*.integration.cjs
 ```
 

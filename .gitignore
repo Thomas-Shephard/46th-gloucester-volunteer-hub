@@ -6,6 +6,7 @@ node_modules/
 /dist/
 /public/assets/exif-reader.js
 python_modules/
+/pylock.toml
 .dev.vars*
 .env*
 !.env.example
