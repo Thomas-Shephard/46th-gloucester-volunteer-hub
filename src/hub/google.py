@@ -3,19 +3,16 @@ import time
 from typing import Any
 from urllib.parse import quote, urlencode
 
-import jwt
 from fastapi import HTTPException, Request
-from jwt.jwk_set_cache import JWKSetCache
 
-from . import http
+from . import http, tokens
 from .config import binding
 from .group import group
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 MEMBER_SCOPE = "https://www.googleapis.com/auth/admin.directory.group.member.readonly"
-CLOCK_SKEW_SECONDS = 60
 
-_keys = JWKSetCache(lifespan=300)
+_keys: tuple[float, dict[str, Any]] | None = None
 _tokens: dict[tuple[str, str], tuple[float, str]] = {}
 
 
@@ -64,8 +61,8 @@ async def access_token(request: Request, scope: str) -> str:
         "exp": now + 600,
     }
     try:
-        assertion = jwt.encode(claims, private_key, algorithm="RS256")
-    except (jwt.InvalidKeyError, TypeError, ValueError):
+        assertion = await tokens.call("assertion", claims, private_key)
+    except tokens.TokenError:
         raise HTTPException(503, "Google service account key unavailable.") from None
 
     result = await request_json(
@@ -89,37 +86,28 @@ async def volunteer_member(request: Request, subject: str) -> bool:
     return member.get("type") == "USER" and member.get("id") == subject and member.get("status") == "ACTIVE"
 
 
-async def signing_key(kid: str) -> jwt.PyJWK:
-    keys = _keys.get()
-    if keys is None or not any(key.key_id == kid for key in keys):
-        data = await request_json("https://www.googleapis.com/oauth2/v3/certs")
-        keys = jwt.PyJWKSet.from_dict(data)
-        _keys.put(keys)
-    return keys[kid]
-
-
 async def verify_id_token(token: str, nonce: str, client_id: str) -> dict[str, Any]:
+    global _keys
     try:
-        kid = jwt.get_unverified_header(token)["kid"]
-        key = await signing_key(kid)
-        claims = jwt.decode(
-            token,
-            key,
-            algorithms=["RS256"],
-            options={"require": ["exp", "iat", "sub", "iss", "aud"]},
-            audience=client_id,
-            issuer=["https://accounts.google.com", "accounts.google.com"],
-            leeway=CLOCK_SKEW_SECONDS,
-        )
+        claims = None
+        if _keys and _keys[0] > time.monotonic():
+            claims = await tokens.call("identity", token, _keys[1], client_id)
+        if not claims:
+            keys = await request_json("https://www.googleapis.com/oauth2/v3/certs")
+            claims = await tokens.call("identity", token, keys, client_id)
+            if not claims:
+                raise ValueError("Unknown signing key")
+            _keys = (time.monotonic() + 300, keys)
         if claims.get("nonce") != nonce or claims.get("azp", client_id) != client_id:
-            raise jwt.InvalidTokenError("Sign-in request mismatch")
-        if not claims["sub"]:
-            raise jwt.InvalidTokenError("Missing Google account ID")
+            raise ValueError("Sign-in request mismatch")
+        if not isinstance(claims["sub"], str) or not claims["sub"]:
+            raise ValueError("Missing Google account ID")
 
         email = claims.get("email")
         if not isinstance(email, str) or not email.strip() or claims.get("email_verified") is not True:
-            raise jwt.InvalidTokenError("Missing verified email")
+            raise ValueError("Missing verified email")
         return claims
-    except (jwt.PyJWTError, KeyError, ValueError, TypeError) as exc:
-        print("Google ID-token validation failed:", type(exc).__name__)
-        raise HTTPException(403, "Google sign-in could not be verified.") from exc
+    except ValueError as exc:
+        reason = str(exc) if isinstance(exc, tokens.TokenError) else "Invalid claims"
+        print("Google ID-token validation failed:", reason)
+        raise HTTPException(403, "Google sign-in could not be verified.") from None

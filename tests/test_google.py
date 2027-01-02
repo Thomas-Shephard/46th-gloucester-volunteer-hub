@@ -6,10 +6,9 @@ from unittest.mock import patch
 import jwt
 from cryptography.hazmat.primitives import serialization
 from fastapi import HTTPException, Request
-from helpers import CONFIG, JWK, KEY, create_id_token
-from jwt.jwk_set_cache import JWKSetCache
+from helpers import CONFIG, JWK, KEY, call_token, create_id_token
 
-from src.hub import google, http
+from src.hub import google, http, tokens
 from src.hub.group import group
 
 PRIVATE_KEY = KEY.private_bytes(
@@ -20,10 +19,11 @@ PRIVATE_KEY = KEY.private_bytes(
 class GoogleTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.dict(google._tokens, clear=True))
-        self.enterContext(patch.object(google, "_keys", JWKSetCache(lifespan=300)))
+        self.enterContext(patch.object(google, "_keys", None))
+        self.enterContext(patch.object(tokens, "call", call_token))
 
     async def test_rotated_key_is_fetched_once_and_cached(self):
-        google._keys.put({"keys": [JWK | {"kid": "old"}]})
+        google._keys = (time.monotonic() + 300, {"keys": [JWK | {"kid": "old"}]})
         token = create_id_token("nonce")
         with patch.object(google, "request_json", return_value={"keys": [JWK]}) as fetch:
             for _ in range(2):
@@ -39,7 +39,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             fetch.assert_awaited_once()
 
     async def test_clock_skew_is_bounded(self):
-        google._keys.put({"keys": [JWK]})
+        google._keys = (time.monotonic() + 300, {"keys": [JWK]})
         now = int(time.time())
         token = create_id_token("nonce", iat=now + 30)
         await google.verify_id_token(token, "nonce", CONFIG.google_client_id)
@@ -55,6 +55,7 @@ class GoogleTests(unittest.IsolatedAsyncioTestCase):
             ("", PRIVATE_KEY),
             ("service@example.org", ""),
             ("service@example.org", "invalid"),
+            ("service@example.org", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"),
         ]:
             env = SimpleNamespace(GOOGLE_SERVICE_ACCOUNT_EMAIL=email, GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=key)
             request = Request({"type": "http", "env": env})

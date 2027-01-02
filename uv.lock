@@ -853,7 +853,6 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
-    { name = "pyjwt", extra = ["crypto"] },
     { name = "tzdata" },
 ]
 
@@ -863,6 +862,7 @@ dev = [
     { name = "google-auth", extra = ["requests"] },
     { name = "httpx2" },
     { name = "playwright" },
+    { name = "pyjwt", extra = ["crypto"] },
     { name = "ruff" },
     { name = "ty" },
     { name = "workers-py" },
@@ -872,7 +872,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
-    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "tzdata" },
 ]
 
@@ -882,6 +881,7 @@ dev = [
     { name = "google-auth", extras = ["requests"], specifier = ">=2.63.7" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "playwright", specifier = ">=1.66.1" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "ty", specifier = ">=1.5.0" },
     { name = "workers-py", specifier = ">=1.17.10" },

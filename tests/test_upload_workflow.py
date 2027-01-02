@@ -1,11 +1,12 @@
 from unittest.mock import ANY, patch
 
+import jwt
 from anyio.lowlevel import checkpoint
 from fastapi import HTTPException
 from helpers import CONFIG, sign_in
 from upload_helpers import ROOT, IndexTestCase, UploadTestCase, album_ticket
 
-from src.hub import auth, google
+from src.hub import google
 from src.hub.group import group
 from src.hub.photos import drive, uploads
 from src.hub.photos import upload_index as idx
@@ -403,9 +404,10 @@ class UploadWorkflowTests(UploadTestCase):
     def test_completion_rejects_invalid_receipts_and_other_accounts(self):
         _, payload, _ = self.start_upload()
         receipt = payload["receipt"]
-        claims = auth.verify_token(receipt, CONFIG, "upload")
-        assert claims is not None
-        for ticket in (receipt + "x", auth.sign_token(claims, CONFIG, "upload", -1)):
+        claims = jwt.decode(receipt, CONFIG.session_secret, algorithms=["HS256"])
+        self.assertEqual(claims["kind"], "upload")
+        expired = jwt.encode(claims | {"exp": 1}, CONFIG.session_secret, algorithm="HS256")
+        for ticket in (receipt + "x", expired):
             self.assertEqual(
                 self.client.post("/api/uploads/complete", json={"receipt": ticket}).status_code, 403
             )

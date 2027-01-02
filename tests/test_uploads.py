@@ -2,11 +2,11 @@ import unittest
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import ANY, call, patch
 
+import jwt
 from fastapi import HTTPException
 from helpers import CONFIG, sign_in
 from upload_helpers import ROOT, UploadTestCase
 
-from src.hub import auth
 from src.hub.group import group
 from src.hub.photos import drive, uploads
 from src.hub.photos.routes import NewAlbum, event_destination, filename_prefix, sanitise_folder_name
@@ -67,8 +67,8 @@ class UploadBatchTests(UploadTestCase):
 
     def batch_claims(self, response):
         self.assertEqual(response.status_code, 200, response.text)
-        claims = auth.verify_token(response.json()["album"], CONFIG, "album")
-        assert claims is not None
+        claims = jwt.decode(response.json()["album"], CONFIG.session_secret, algorithms=["HS256"])
+        self.assertEqual(claims["kind"], "album")
         return claims
 
     def test_uploads_open_at_the_event_start(self):
@@ -382,8 +382,7 @@ class AlbumLinkTests(UploadTestCase):
             self.assertEqual(self.client.get(url).json()["folder_url"], drive.FOLDER_URL + "walk")
             response = self.client.post("/api/uploads/batch", json=self.batch)
         self.assertEqual(response.json()["folder_url"], drive.FOLDER_URL + "walk")
-        claims = auth.verify_token(response.json()["album"], CONFIG, "album")
-        assert claims is not None
+        claims = jwt.decode(response.json()["album"], CONFIG.session_secret, algorithms=["HS256"])
         self.assertEqual(claims["first"], 42)
 
     def test_failed_folder_creation_keeps_the_shared_draft(self):

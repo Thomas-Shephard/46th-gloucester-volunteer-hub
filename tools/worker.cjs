@@ -1,6 +1,6 @@
 const { unstable_startWorker } = require("wrangler");
 
-async function withWorker(entrypoint, run, secrets = {}) {
+async function withWorker(entrypoint, run, secrets = {}, moduleRoot = process.cwd()) {
   const bindings = {};
 
   for (const [name, value] of Object.entries(secrets)) {
@@ -12,9 +12,10 @@ async function withWorker(entrypoint, run, secrets = {}) {
     entrypoint,
     bindings,
     build: {
-      moduleRoot: process.cwd(),
+      moduleRoot,
       moduleRules: [
-        { type: "PythonModule", globs: ["src/hub/**/*.py"] },
+        { type: "PythonModule", globs: ["src/hub/**/*.py", "hub/**/*.py"] },
+        { type: "ESModule", globs: ["tokens.mjs"] },
       ],
     },
     envFiles: [],

@@ -1,16 +1,15 @@
+import base64
 import hashlib
 import secrets
 import time
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-import jwt
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from jwt.utils import base64url_encode
 from pydantic import BaseModel, Field, ValidationError
 
-from . import google
+from . import google, tokens
 from .config import AuthSettings, settings
 from .group import LOGIN_PATHS, group
 
@@ -22,14 +21,14 @@ CHECK_INTERVAL = 86400
 RENEWAL_INTERVAL = 3600
 
 
-def sign_token(data: dict[str, Any], config: AuthSettings, purpose: str, lifetime: int) -> str:
+async def sign_token(data: dict[str, Any], config: AuthSettings, purpose: str, lifetime: int) -> str:
     claims = {**data, "kind": purpose, "exp": int(time.time()) + lifetime}
     if purpose == "session":
         claims["iss"] = group.session_issuer
-    return jwt.encode(claims, config.session_secret, algorithm="HS256")
+    return await tokens.call("sign", claims, config.session_secret)
 
 
-def verify_token(token: str | None, config: AuthSettings, purpose: str) -> dict[str, Any] | None:
+async def verify_token(token: str | None, config: AuthSettings, purpose: str) -> dict[str, Any] | None:
     if not token:
         return None
     required = ["exp"]
@@ -37,17 +36,12 @@ def verify_token(token: str | None, config: AuthSettings, purpose: str) -> dict[
         required.extend(("state", "nonce", "verifier"))
     elif purpose == "session":
         required.extend(("sub", "email", "given_name", "internal", "checked"))
+    issuer = group.session_issuer if purpose == "session" else None
     try:
-        claims = jwt.decode(
-            token,
-            config.session_secret,
-            algorithms=["HS256"],
-            issuer=group.session_issuer if purpose == "session" else None,
-            options={"require": required},
-        )
-    except jwt.PyJWTError:
+        claims = await tokens.call("verify", token, config.session_secret, issuer, required)
+    except tokens.TokenError:
         return None
-    return claims if claims.get("kind") == purpose else None
+    return claims if claims and claims.get("kind") == purpose else None
 
 
 def cookie_name(config: AuthSettings, purpose: str) -> str:
@@ -59,22 +53,22 @@ def delete_cookie(response: Response, config: AuthSettings, purpose: str) -> Non
     response.delete_cookie(cookie_name(config, purpose), secure=config.secure_cookies, httponly=True)
 
 
-def set_signed_cookie(
+async def set_signed_cookie(
     response: Response, config: AuthSettings, purpose: Literal["session", "flow"], claims: dict[str, Any]
 ) -> None:
     age = SESSION_AGE if purpose == "session" else FLOW_AGE
     response.set_cookie(
         cookie_name(config, purpose),
-        sign_token(claims, config, purpose, age),
+        await sign_token(claims, config, purpose, age),
         max_age=age,
         httponly=True,
         secure=config.secure_cookies,
     )
 
 
-def read_signed_cookie(request: Request, config: AuthSettings, purpose: str) -> dict[str, Any] | None:
+async def read_signed_cookie(request: Request, config: AuthSettings, purpose: str) -> dict[str, Any] | None:
     cookie = request.cookies.get(cookie_name(config, purpose))
-    return verify_token(cookie, config, purpose)
+    return await verify_token(cookie, config, purpose)
 
 
 class User(BaseModel, frozen=True, strict=True):
@@ -91,9 +85,9 @@ class Session(BaseModel, frozen=True):
     renewal_claims: dict[str, Any] | None = Field(default=None, repr=False, exclude=True)
 
 
-def load_session(request: Request) -> Session:
+async def load_session(request: Request) -> Session:
     config = settings(request)
-    claims = read_signed_cookie(request, config, "session")
+    claims = await read_signed_cookie(request, config, "session")
     if not claims:
         return Session(config=config)
 
@@ -115,7 +109,7 @@ def load_session(request: Request) -> Session:
 
 
 async def require_user(request: Request) -> None:
-    session = load_session(request)
+    session = await load_session(request)
     if session.user is None:
         raise HTTPException(401, "Sign in to continue.")
 
@@ -133,7 +127,7 @@ def check_origin(request: Request, config: AuthSettings) -> None:
 @router.get("/login")
 async def login(request: Request, renew: bool = False, return_to: str = "/") -> RedirectResponse:
     config = settings(request)
-    previous = read_signed_cookie(request, config, "session") if renew else None
+    previous = await read_signed_cookie(request, config, "session") if renew else None
     if renew and not previous:
         return RedirectResponse("/", status_code=303)
 
@@ -150,7 +144,7 @@ async def login(request: Request, renew: bool = False, return_to: str = "/") -> 
         "scope": "openid email profile",
         "state": flow["state"],
         "nonce": flow["nonce"],
-        "code_challenge": base64url_encode(challenge).decode("ascii"),
+        "code_challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"),
         "code_challenge_method": "S256",
     }
     path = return_to.partition("?")[0]
@@ -163,7 +157,7 @@ async def login(request: Request, renew: bool = False, return_to: str = "/") -> 
     response = RedirectResponse(
         "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params), status_code=303
     )
-    set_signed_cookie(response, config, "flow", flow)
+    await set_signed_cookie(response, config, "flow", flow)
     return response
 
 
@@ -178,14 +172,14 @@ def finish_login(config: AuthSettings, target: str, *, sign_out: bool = False) -
 @router.get("/callback")
 async def callback(request: Request, state: str = "", code: str = "", error: str = "") -> RedirectResponse:
     config = settings(request)
-    flow = read_signed_cookie(request, config, "flow")
+    flow = await read_signed_cookie(request, config, "flow")
     if not flow or not secrets.compare_digest(flow["state"].encode(), state.encode()):
         return RedirectResponse("/?signin=failed", status_code=303)
 
     renewal_sub = flow.get("sub")
     renewing = renewal_sub is not None
     if renewing:
-        previous = read_signed_cookie(request, config, "session")
+        previous = await read_signed_cookie(request, config, "session")
         if not previous or previous["sub"] != renewal_sub:
             return finish_login(config, "/")
 
@@ -226,7 +220,7 @@ async def callback(request: Request, state: str = "", code: str = "", error: str
         "checked": int(time.time()),
     }
     response = finish_login(config, flow.get("target", "/"))
-    set_signed_cookie(response, config, "session", session)
+    await set_signed_cookie(response, config, "session", session)
     return response
 
 

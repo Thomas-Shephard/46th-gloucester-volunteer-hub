@@ -32,3 +32,24 @@ test("Worker HTTP requests preserve responses and enforce timeouts", { timeout: 
     assert.equal(body, "passed");
   }, { STUB_URL });
 });
+
+test("the Worker binds the sign-in callback to its flow cookie", { timeout: 60_000 }, async () => {
+  await withWorker("src/worker.py", async worker => {
+    const { origin } = await worker.url;
+    const login = await fetch(origin + "/api/auth/login", { redirect: "manual" });
+    assert.equal(login.status, 303);
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const state = new URL(login.headers.get("location")).searchParams.get("state");
+    const callback = origin + "/api/auth/callback?error=access_denied&state=" + state;
+    for (const [value, target] of [[cookie, "/"], [cookie + "x", "/?signin=failed"]]) {
+      const response = await fetch(callback, { headers: { cookie: value }, redirect: "manual" });
+      assert.equal(response.status, 303);
+      assert.equal(response.headers.get("location"), target);
+    }
+  }, {
+    APP_ORIGIN: "http://localhost:8787",
+    GOOGLE_CLIENT_ID: "example",
+    GOOGLE_CLIENT_SECRET: "test",
+    SESSION_SECRET: "test-session-secret-".repeat(3),
+  }, "src");
+});

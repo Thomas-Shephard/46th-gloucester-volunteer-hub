@@ -306,7 +306,7 @@ async def create_upload_batch(
     await uploads.check_membership(request)
     folder, prefix = await resolve_destination(request, batch, event_year, root)
     first = await upload_index.reserve_numbers(request, root, folder, batch.count)
-    ticket = auth.sign_token(
+    ticket = await auth.sign_token(
         {
             "sub": user.sub,
             "root": root,
@@ -321,16 +321,16 @@ async def create_upload_batch(
     )
     return {
         "album": ticket,
-        "access": uploads.upload_access(config, ticket, user.sub),
+        "access": await uploads.upload_access(config, ticket, user.sub),
         "folder_url": drive.FOLDER_URL + folder,
     }
 
 
 @router.post("/uploads/resume")
 async def resume_batch(album: Ticket, request: Request):
-    config, data = uploads.read_ticket(request, album, "album")
+    config, data = await uploads.read_ticket(request, album, "album")
     await uploads.check_membership(request)
-    return {"access": uploads.upload_access(config, album, data["sub"])}
+    return {"access": await uploads.upload_access(config, album, data["sub"])}
 
 
 @router.post("/uploads/start")

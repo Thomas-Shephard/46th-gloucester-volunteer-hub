@@ -1,14 +1,15 @@
 import secrets
 import sqlite3
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import jwt
 from fastapi import Request
 from helpers import CONFIG, ENV, hub_client, sign_in
 
-from src.hub import auth
 from src.hub.config import LOCAL
 from src.hub.group import group
 from src.hub.photos import upload_index
@@ -28,11 +29,19 @@ async def sqlite_query(request, sql, *args):
 
 
 def album_ticket(folder="folder", *, sub="leader"):
-    return auth.sign_token(
-        {"sub": sub, "root": ROOT, "folder": folder, "prefix": "Camp", "first": 1, "count": 1},
-        CONFIG,
-        "album",
-        600,
+    return jwt.encode(
+        {
+            "kind": "album",
+            "exp": int(time.time()) + 600,
+            "sub": sub,
+            "root": ROOT,
+            "folder": folder,
+            "prefix": "Camp",
+            "first": 1,
+            "count": 1,
+        },
+        CONFIG.session_secret,
+        algorithm="HS256",
     )
 
 

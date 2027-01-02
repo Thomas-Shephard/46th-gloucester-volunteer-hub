@@ -25,7 +25,7 @@ class AuthTests(unittest.TestCase):
     def setUp(self):
         self.env = SimpleNamespace(**ENV)
         self.client = hub_client(self.env)
-        self.enterContext(patch.object(google, "signing_key", return_value=jwt.PyJWK.from_dict(JWK)))
+        self.enterContext(patch.object(google, "_keys", (time.monotonic() + 300, {"keys": [JWK]})))
 
     def start_login(self, **params):
         response = self.client.get("/api/auth/login", params=params, follow_redirects=False)
@@ -133,6 +133,8 @@ class AuthTests(unittest.TestCase):
             {"email_verified": False},
             {"email": " "},
             {"sub": ""},
+            {"sub": 123},
+            {"email_verified": "true"},
             {"aud": "other"},
             {"iss": "https://attacker.example"},
             {"nonce": "wrong"},
@@ -169,7 +171,7 @@ class AuthTests(unittest.TestCase):
 
         self.assertEqual(response.headers["location"], "/?signin=failed")
         output = log.getvalue()
-        self.assertIn("ExpiredSignatureError", output)
+        self.assertIn("ERR_JWT_EXPIRED", output)
         for secret in (token, email, "private-code", CONFIG.google_client_secret):
             self.assertNotIn(secret, output)
 
@@ -303,7 +305,8 @@ class AuthTests(unittest.TestCase):
             CONFIG.session_secret,
             algorithm="HS256",
         )
-        self.assertIsNone(auth.verify_token(token, CONFIG, "session"))
+        self.client.cookies.set("hub_session", token)
+        self.assertEqual(self.client.get(PROTECTED_URL).status_code, 401)
 
     def test_rolling_expiry_preserves_google_check(self):
         issued = int(time.time())
@@ -319,9 +322,12 @@ class AuthTests(unittest.TestCase):
             self.assertNotIn("set-cookie", self.client.get("/api/config").headers)
 
         self.assertIn(f"Max-Age={auth.SESSION_AGE}", response.headers["set-cookie"])
-        claims = auth.verify_token(response.cookies["hub_session"], CONFIG, "session")
-        if claims is None:
-            self.fail("Renewed session is invalid")
+        claims = jwt.decode(
+            response.cookies["hub_session"],
+            CONFIG.session_secret,
+            algorithms=["HS256"],
+            issuer=group.session_issuer,
+        )
         self.assertEqual(claims["checked"], issued)
         self.assertEqual(claims["exp"], renewal + auth.SESSION_AGE)
 

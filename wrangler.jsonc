@@ -3,6 +3,7 @@
   "main": "src/worker.py",
   "compatibility_date": "2026-10-11",
   "compatibility_flags": ["python_workers"],
+  "rules": [{ "type": "ESModule", "globs": ["tokens.mjs"] }],
   "workers_dev": false,
   "keep_vars": true,
   "preview_urls": false,

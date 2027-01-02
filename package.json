@@ -3,14 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "npm run exif && node tools/build.js",
-    "dev": "npm run exif && uv run pywrangler dev --local --assets public",
-    "exif": "esbuild tools/exif-reader.js --bundle --format=esm --minify --outfile=public/assets/exif-reader.js"
+    "build": "npm run bundle && node tools/build.js",
+    "dev": "npm run bundle && uv run pywrangler dev --local --assets public",
+    "bundle": "esbuild tools/tokens.js --bundle --format=esm --minify --outfile=src/tokens.mjs && esbuild tools/exif-reader.js --bundle --format=esm --minify --outfile=public/assets/exif-reader.js"
   },
   "devDependencies": {
     "@swc/html": "1.16.32",
     "esbuild": "0.28.2",
     "exifreader": "4.58.0",
+    "jose": "6.3.1",
     "wrangler": "4.177.0"
   }
 }

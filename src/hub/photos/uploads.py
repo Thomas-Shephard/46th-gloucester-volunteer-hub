@@ -31,9 +31,9 @@ def require(request):
     return session.config, session.user
 
 
-def read_ticket(request, ticket, purpose):
+async def read_ticket(request, ticket, purpose):
     config, user = require(request)
-    data = auth.verify_token(ticket, config, purpose)
+    data = await auth.verify_token(ticket, config, purpose)
     if (
         not data
         or data.get("sub") != user.sub
@@ -55,8 +55,8 @@ async def check_membership(request):
         raise HTTPException(403, "You no longer have access to upload photos. Please contact a group admin.")
 
 
-def upload_access(config, album, subject):
-    return auth.sign_token(
+async def upload_access(config, album, subject):
+    return await auth.sign_token(
         {"batch": hashlib.sha256(album.encode()).hexdigest(), "sub": subject},
         config,
         "upload_access",
@@ -64,10 +64,10 @@ def upload_access(config, album, subject):
     )
 
 
-def check_upload_access(request, config, subject, batch):
+async def check_upload_access(request, config, subject, batch):
     if request.state.session.user.internal:
         return
-    access = auth.verify_token(request.headers.get("x-upload-access", ""), config, "upload_access")
+    access = await auth.verify_token(request.headers.get("x-upload-access", ""), config, "upload_access")
     if not access or access["sub"] != subject or access["batch"] != batch:
         raise HTTPException(
             403,
@@ -152,10 +152,10 @@ def upload_name(album, index):
 
 
 async def start_file(request, body):
-    config, album_data = read_ticket(request, body.album, "album")
+    config, album_data = await read_ticket(request, body.album, "album")
     root_id = album_data["root"]
     batch = hashlib.sha256(body.album.encode()).hexdigest()
-    check_upload_access(request, config, album_data["sub"], batch)
+    await check_upload_access(request, config, album_data["sub"], batch)
     if body.index >= album_data["count"]:
         raise HTTPException(422, "Photo is outside this batch.")
     owner = f"{batch}:{body.index}"
@@ -196,7 +196,7 @@ async def start_file(request, body):
         body.sha256,
         body.size,
     )
-    receipt = auth.sign_token(
+    receipt = await auth.sign_token(
         {
             "sub": album_data["sub"],
             "root": root_id,
@@ -213,7 +213,7 @@ async def start_file(request, body):
 
 
 async def complete(request, receipt):
-    _, data = read_ticket(request, receipt, "upload")
+    _, data = await read_ticket(request, receipt, "upload")
     # Avoid two token exchanges when both Drive reads start with a cold cache.
     await google.access_token(request, drive.DRIVE_SCOPE)
     folder, file = await asyncio.gather(

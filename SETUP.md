@@ -17,7 +17,7 @@ npm run dev
 
 ## Tests
 
-Browser tests use the production assets in `dist`. Rebuild after editing files in `public`.
+Browser tests use the production assets in `dist`. Rebuild after editing files in `public` or `tools/*.js`.
 
 ```sh
 npm run build
